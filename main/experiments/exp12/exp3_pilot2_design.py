@@ -18,3 +18,9 @@ BRANCHES = (
     *(("B", size, mode, "stock") for size, mode in product(REGIMES, ("frozen", "learning"))),
     *(("C", size, mode, "matched") for size, mode in product(REGIMES, ("frozen", "learning"))),
 )
+
+# Initial NRP deployment assumptions. Verify with the real workload on an L40.
+NRP_GPU_MODEL = "L40"
+NRP_JOB_COUNT = 8
+NRP_WORKERS_PER_GPU = 2
+NRP_MEMORY_PER_JOB = "64Gi"
