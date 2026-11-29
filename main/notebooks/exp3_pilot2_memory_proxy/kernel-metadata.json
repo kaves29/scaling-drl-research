@@ -1,0 +1,15 @@
+{
+  "id": "shouryakaveti/experiment-3-pilot-2-t4-memory-proxy",
+  "title": "Experiment 3 Pilot 2 T4 Memory Proxy",
+  "code_file": "experiment-3-pilot-2-t4-memory-proxy.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_internet": "true",
+  "machine_shape": "NvidiaTeslaT4",
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}
