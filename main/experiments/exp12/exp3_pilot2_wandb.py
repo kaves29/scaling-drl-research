@@ -94,7 +94,8 @@ def publish_group(journal, entity, *, client=None):
             name = branch
             if unified:
                 config.update(reference_architecture=parent["architecture"],
-                              reference_regime=parent["architecture"], provenance="fresh_exp1_replay",
+                              reference_regime={"D2W512": "reference_small", "D4W1536": "reference_large"}[parent["architecture"]],
+                              provenance="fresh_exp1_replay",
                               shared_baseline=pilot == "B" and destination != "B")
                 name = f"{parent['environment']}-s{parent['seed']}-{parent['architecture']}-cp{binding['checkpoint_index']:02d}-{branch}"
             fingerprint = _digest(config)

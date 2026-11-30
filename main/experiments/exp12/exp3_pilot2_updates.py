@@ -14,9 +14,9 @@ _propose = jax.jit(update_actor, static_argnames=("critic_use_cdq",))
 
 @partial(jax.jit, static_argnames=("gamma", "n_step", "cdq", "tau"))
 def _learn(key, actor, critic, target, temperature, batch, gamma, n_step, cdq, tau):
-    critic, _ = update_critic(key, actor, critic, target, temperature, batch, gamma, n_step, cdq)
+    critic, info = update_critic(key, actor, critic, target, temperature, batch, gamma, n_step, cdq)
     target, _ = update_target_network(critic, target, tau)
-    return critic, target
+    return critic, target, info
 
 
 def update_group(sacs, batches, calibration, *, rule, learning, learn_temperature):
@@ -32,12 +32,13 @@ def update_group(sacs, batches, calibration, *, rule, learning, learn_temperatur
         raise ValueError("unknown Pilot 2 update rule")
     keys = [jax.random.split(sac._rng, 3) for sac in sacs]
     originals = [sac.actor for sac in sacs]
-    proposals, entropies, evaluators = [], [], []
+    proposals, entropies, evaluators, actor_metrics = [], [], [], []
     for sac, batch, (_, actor_key, _) in zip(sacs, batches, keys):
         proposal, info = _propose(actor_key, sac.actor, sac.critic, sac.temperature,
                                   batch, sac._cfg.critic_use_cdq)
         proposals.append(proposal)
         entropies.append(info["train/entropy"])
+        actor_metrics.append(info)
         evaluators.append(kl_evaluator(sac.actor, proposal, calibration))
 
     if rule == "matched":
@@ -54,15 +55,19 @@ def update_group(sacs, batches, calibration, *, rule, learning, learn_temperatur
         actors, records = [actor], [dict(record, target_kl=rule)]
 
     pending = []
-    for sac, batch, actor, (_, _, critic_key), entropy in zip(sacs, batches, actors, keys, entropies):
+    for sac, batch, actor, (_, _, critic_key), entropy, record, info in zip(
+            sacs, batches, actors, keys, entropies, records, actor_metrics):
+        record["actor_proposal"] = {k.removeprefix("train/"): float(v) for k, v in info.items()}
         cfg = sac._cfg
         temperature = sac.temperature
         if learn_temperature:
-            temperature, _ = update_temperature(temperature, entropy, cfg.temp_target_entropy)
+            temperature, temp_info = update_temperature(temperature, entropy, cfg.temp_target_entropy)
+            record["temperature"] = {k.removeprefix("train/"): float(v) for k, v in temp_info.items()}
         critic, target = sac.critic, sac._target_critic
         if learning:
-            critic, target = _learn(critic_key, actor, critic, target, temperature, batch,
-                                    cfg.gamma, cfg.n_step, cfg.critic_use_cdq, cfg.target_tau)
+            critic, target, critic_info = _learn(critic_key, actor, critic, target, temperature, batch,
+                                                 cfg.gamma, cfg.n_step, cfg.critic_use_cdq, cfg.target_tau)
+            record["critic"] = {k.removeprefix("train/"): float(v) for k, v in critic_info.items()}
         pending.append((actor, critic, target, temperature))
     for sac, models, (rng, _, _) in zip(sacs, pending, keys):
         sac._actor, sac._critic, sac._target_critic, sac._temperature = models

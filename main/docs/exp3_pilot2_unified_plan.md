@@ -12,4 +12,4 @@ Verification tasks:
 - Reverify Exp1 bytes and full-size restoration on NRP, CPU smoke and L40 two-worker qualification, disk estimates and W&B upload integrity.
 - Generate 10 manifests with --unified, using original parent manifest SHA as admissions digest; dry run only until gates pass.
 
-Status: source candidate and first contract tests committed; no CPU or GPU execution claims yet. The aggregation and real multi-checkpoint integration gate remain outstanding.
+Status: source candidate includes longitudinal return aggregation, paired contrasts, scalar actor/critic/temperature diagnostic histories, and a two-checkpoint real-model interruption fixture. All test execution and review gates remain outstanding. Use the CPU test command in the handoff, then qualify with real parents. No GPU launch yet.
