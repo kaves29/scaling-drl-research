@@ -44,6 +44,30 @@ def _verified_resume_offset(client, path, rows, fingerprint, *, timeout=120):
         time.sleep(2)
 
 
+def longitudinal_rows(rows, binding):
+    """Keep raw interaction and optimizer axes separate, with scalar histories."""
+    def flatten(obj, prefix=""):
+        result = {}
+        for key, val in obj.items():
+            name = prefix + str(key)
+            if isinstance(val, dict):
+                result.update(flatten(val, name + "/"))
+            elif val is None or isinstance(val, (int, float, bool, str)):
+                result[name] = val
+        return result
+
+    axes = dict(checkpoint_index=binding["checkpoint_index"],
+                offline_critic_updates=binding["offline_critic_updates"],
+                normalized_progress=binding["normalized_progress"])
+    for row in rows:
+        yield dict(axes, event="interaction", **flatten(
+            {k: v for k, v in row.items() if k != "updates"}))
+        for update in row.get("updates", []):
+            yield dict(axes, event="optimizer", raw_steps=row["raw_steps"],
+                       interaction=row.get("interaction"), **flatten(update, "optimizer/"),
+                       optimizer_step=update["tick"])
+
+
 def publish_group(journal, entity, *, client=None):
     """Verify a remote history prefix before appending locally committed rows."""
     if not entity:
@@ -57,14 +81,24 @@ def publish_group(journal, entity, *, client=None):
     for pilot, size, mode, rule in branches:
         branch = "-".join(map(str, (pilot, size, mode, rule)))
         rows = [row for row in journal.rows() if row["branch"] == branch]
+        unified = binding.get("protocol") == "exp3-pilot2-unified-v1"
+        if unified:
+            rows = list(longitudinal_rows(rows, binding))
         for destination in projects(pilot, mode):
             project = "Experiment-3-Pilot-2" + destination
-            run_id = _digest([parent, branch])[:24]
+            run_id = _digest([parent, branch, binding["checkpoint_index"], binding["source_commit"]]
+                             if unified else [parent, branch])[:24]
             config = dict(binding, critic_size=size, critic_mode=mode, update_rule=rule,
                           branch=branch, pilot=destination, environment=parent["environment"],
                           seed=parent["seed"], step_budget=binding["horizon"])
+            name = branch
+            if unified:
+                config.update(reference_architecture=parent["architecture"],
+                              reference_regime=parent["architecture"], provenance="fresh_exp1_replay",
+                              shared_baseline=pilot == "B" and destination != "B")
+                name = f"{parent['environment']}-s{parent['seed']}-{parent['architecture']}-cp{binding['checkpoint_index']:02d}-{branch}"
             fingerprint = _digest(config)
-            run = client.init(project=project, entity=entity, id=run_id, name=branch,
+            run = client.init(project=project, entity=entity, id=run_id, name=name,
                               resume="allow", mode="online")
             try:
                 if run.resumed:
@@ -75,6 +109,12 @@ def publish_group(journal, entity, *, client=None):
                         raise ValueError("unexpected nonzero new W&B run cursor")
                     start = 0
                     run.config.update(dict(config, pilot2_config_sha256=fingerprint))
+                if unified and hasattr(run, "define_metric"):
+                    run.define_metric("raw_steps")
+                    run.define_metric("optimizer_step")
+                    run.define_metric("optimizer/*", step_metric="optimizer_step")
+                    for pattern in ("reward", "episode_return", "return_marker/*", "gradients/*"):
+                        run.define_metric(pattern, step_metric="raw_steps")
                 for step in range(start, len(rows)):
                     row = rows[step]
                     run.log(dict(row, pilot2_row_sha256=_digest(row)), step=step, commit=True)

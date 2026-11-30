@@ -8,7 +8,7 @@ import shlex
 
 def build_jobs(*, image, source_commit, admissions_sha256, runtime_pvc, parent_pvc,
                output_pvc, parent_manifest, wandb_secret, wandb_entity,
-               bundle_path, bundle_sha256, work_seconds, grace_seconds, deadline_seconds, batch):
+               bundle_path, bundle_sha256, work_seconds, grace_seconds, deadline_seconds, batch, unified=False):
     if not re.fullmatch(r".+@sha256:[0-9a-f]{64}", image):
         raise ValueError("image must be pinned by SHA256 digest")
     if not re.fullmatch(r"[0-9a-f]{40}", source_commit):
@@ -26,20 +26,26 @@ def build_jobs(*, image, source_commit, admissions_sha256, runtime_pvc, parent_p
         raise ValueError("parent manifest must be on the parents mount")
     if not bundle_path.startswith("/data/parents/"):
         raise ValueError("source bundle must be on the parents mount")
-    if min(work_seconds, grace_seconds) < 1 or deadline_seconds <= work_seconds + grace_seconds:
+    if min(work_seconds, grace_seconds) < 1 or (not unified and deadline_seconds <= work_seconds + grace_seconds):
         raise ValueError("deadline must exceed work plus checkpoint grace")
     resources = {"cpu": "8", "memory": "64Gi", "ephemeral-storage": "20Gi", "nvidia.com/gpu": 1}
     jobs = []
-    for index in range(8):
+    base = "/data/output/exp3-pilot2-unified" if unified else "/data/output/exp3-pilot2"
+    for index in range(10 if unified else 8):
         args = ["-m", "infra.nrp.exp3_pilot2_pool", "--admissions", "/data/output/exp3-pilot2/admissions.json",
                 "--admissions-sha256", admissions_sha256, "--source-commit", source_commit,
                 "--restore-hook", "experiments.exp12.exp3_pilot2_restore:restore_parent",
                 "--data-root", "/data/runtime", "--pool", "/data/output/exp3-pilot2/pool",
                 "--wandb-entity", wandb_entity, "--work-seconds", str(work_seconds),
                 "--checkpoint-grace-seconds", str(grace_seconds)]
+        if unified:
+            args = ["-m", "infra.nrp.exp3_pilot2_unified_pool", "--parent-manifest", parent_manifest,
+                    "--manifest-sha256", admissions_sha256, "--source-commit", source_commit,
+                    "--pool", base + "/pool", "--wandb-entity", wandb_entity,
+                    "--work-seconds", str(work_seconds), "--checkpoint-grace-seconds", str(grace_seconds)]
         home = f"/tmp/exp3-pilot2-home-{index}"
-        wandb_dir = f"/data/output/exp3-pilot2/wandb-{index}"
-        cache_dir = f"/data/output/exp3-pilot2/jax-cache-{index}"
+        wandb_dir = f"{base}/wandb-{index}"
+        cache_dir = f"{base}/jax-cache-{index}"
         guard = ("import jax,jax.numpy as jnp,subprocess,wandb; "
                  "assert jax.default_backend()=='gpu' and len(jax.devices())==1; "
                  "x=jax.jit(lambda y:y.sum())(jnp.array([1.,2.])); x.block_until_ready(); assert float(x)==3.; "
@@ -63,8 +69,8 @@ def build_jobs(*, image, source_commit, admissions_sha256, runtime_pvc, parent_p
             "/opt/pilot2-venv/bin/pip install -q --no-cache-dir -r /tmp/pilot2-source/main/requirements.txt",
             "/opt/pilot2-venv/bin/pip install -q --no-cache-dir 'jax[cuda12-pip]==0.4.34'",
             "/opt/pilot2-venv/bin/pip check",
-            f"mkdir -p /data/output/exp3-pilot2/pool {shlex.quote(home)} {shlex.quote(wandb_dir)} {shlex.quote(cache_dir)}",
-            f"chown 1000:1000 /data/output/exp3-pilot2 /data/output/exp3-pilot2/pool {shlex.quote(home)} {shlex.quote(wandb_dir)} {shlex.quote(cache_dir)}",
+            f"mkdir -p {base}/pool {shlex.quote(home)} {shlex.quote(wandb_dir)} {shlex.quote(cache_dir)}",
+            f"chown 1000:1000 {base} {base}/pool {shlex.quote(home)} {shlex.quote(wandb_dir)} {shlex.quote(cache_dir)}",
             "cd /tmp/pilot2-source/main",
             "exec setpriv --reuid=1000 --regid=1000 --clear-groups env " +
             shlex.join([f"HOME={home}", "JAX_PLATFORMS=cuda,cpu", "MUJOCO_GL=egl",
@@ -98,6 +104,10 @@ def build_jobs(*, image, source_commit, admissions_sha256, runtime_pvc, parent_p
                              {"name": "runtime", "persistentVolumeClaim": {"claimName": runtime_pvc, "readOnly": True}},
                              {"name": "parents", "persistentVolumeClaim": {"claimName": parent_pvc, "readOnly": True}},
                              {"name": "output", "persistentVolumeClaim": {"claimName": output_pvc}}]}}}})
+    if unified:
+        for job in jobs:
+            # Queuing must not consume the worker runtime allowance.
+            del job["spec"]["activeDeadlineSeconds"]
     return jobs
 
 
@@ -110,6 +120,7 @@ def main():
     parser.add_argument("--bundle-sha256", required=True)
     for name in ("work-seconds", "grace-seconds", "deadline-seconds"):
         parser.add_argument("--" + name, required=True, type=int)
+    parser.add_argument("--unified", action="store_true", help="16-parent campaign; admissions digest is the Exp1 manifest SHA")
     args = vars(parser.parse_args())
     out = Path(args.pop("out_dir"))
     jobs = build_jobs(**args)

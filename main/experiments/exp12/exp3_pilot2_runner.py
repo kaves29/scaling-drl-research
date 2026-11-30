@@ -27,7 +27,7 @@ from scale_rl.buffers import create_buffer
 from scale_rl.envs.wrappers.repeat_action import executed_raw_steps, limit_raw_steps
 
 
-def heldout_diagnostic_batch(reference):
+def heldout_diagnostic_batch(reference, checkpoint_updates=CHECKPOINT_UPDATES):
     path = Path(reference.heldout_path)
     with path.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != reference.heldout_sha:
@@ -40,7 +40,7 @@ def heldout_diagnostic_batch(reference):
                 raise ValueError("Pilot 2 held-out diagnostic archive parent mismatch")
             obs = np.asarray(data["observation"])
     seed = int.from_bytes(hashlib.sha256(
-        f"{reference.heldout_sha}:{CHECKPOINT_UPDATES}".encode()).digest()[:4], "little")
+        f"{reference.heldout_sha}:{checkpoint_updates}".encode()).digest()[:4], "little")
     indices = np.random.default_rng(seed).choice(len(obs), min(256, len(obs)), replace=False)
     return np.ascontiguousarray(obs[indices]), jax.random.PRNGKey(seed)
 
@@ -196,8 +196,8 @@ def run_parent(reference, binding, output, *, wandb_entity,
     The saved held-out archive supplies diagnostic measurements only. All training replay
     is populated by the branch. Binding includes the parent and runner source.
     """
-    if reference.trainer.update_step != CHECKPOINT_UPDATES:
-        raise ValueError("a restored 66,001-update reference is required")
+    from experiments.exp12.exp3_pilot2_unified_contract import evaluation_step
+    step = evaluation_step(reference, binding)
     required = ("source_commit", "parent", "checkpoint_sha256", "heldout_sha256")
     if any(not binding.get(key) for key in required) or binding["heldout_sha256"] != reference.heldout_sha:
         raise ValueError("missing or incompatible Pilot 2 parent binding")
@@ -205,7 +205,7 @@ def run_parent(reference, binding, output, *, wandb_entity,
         raise ValueError("invalid Pilot 2 horizon or checkpoint cadence")
     if binding["parent"] != reference.parent:
         raise ValueError("restored reference parent mismatch")
-    obs, diagnostic_key = heldout_diagnostic_batch(reference)
+    obs, diagnostic_key = heldout_diagnostic_batch(reference, step)
     if obs.ndim != 2 or not len(obs) or not np.isfinite(obs).all():
         raise ValueError("invalid Pilot 2 calibration observations")
     normalize, normalizer_hash = frozen_normalizer(reference.trainer.agent)
@@ -287,7 +287,14 @@ def run_parent(reference, binding, output, *, wandb_entity,
                 done = all(b.raw == horizon for b in branches)
                 stopping = checkpoint_requested()
                 if done or stopping or branches[0].interactions % save_every == 0:
-                    journal.save(dict(complete=done, branches=[b.snapshot() for b in branches]), rows)
+                    if done and binding.get("protocol") == "exp3-pilot2-unified-v1":
+                        # A completed assay never needs to resume an optimizer or replay.
+                        # Preserve counters, returns and all committed raw metric segments.
+                        states = [dict(raw=b.raw, ticks=b.ticks, interactions=b.interactions,
+                                       episodes=b.episodes, episode_return=b.episode_return) for b in branches]
+                    else:
+                        states = [b.snapshot() for b in branches]
+                    journal.save(dict(complete=done, branches=states), rows)
                     rows = []
                 if stopping:
                     return False
