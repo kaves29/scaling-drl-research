@@ -1,0 +1,51 @@
+name: Pilot 2 candidate CPU qualification
+on:
+  push:
+    branches: [codex/exp3-pilot2-unified-16-cpu-ci]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dff6d89b1a658c16940e5b624fbd09029176c3c1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile candidate and run CPU-only contracts
+        working-directory: main
+        run: |
+          python -m compileall -q experiments/exp12/exp3_pilot2* infra/nrp/exp3_pilot2* tests/test_exp3_pilot2*
+          python -m unittest -v tests.test_exp3_pilot2_unified tests.test_exp3_pilot2_unified_aggregate tests.test_exp3_pilot2_wandb tests.test_exp3_pilot2_jobs tests.test_exp3_pilot2_pool tests.test_exp3_pilot2_restore
+  real-model-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      JAX_PLATFORMS: cpu
+      WANDB_MODE: disabled
+      MUJOCO_GL: egl
+      PYOPENGL_PLATFORM: egl
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dff6d89b1a658c16940e5b624fbd09029176c3c1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned CPU dependencies
+        working-directory: main
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libglfw3 libosmesa6
+          python -m pip install -r requirements.txt pytest
+          python -m pip check
+      - name: Tiny SAC regression and checkpoint restart
+        working-directory: main
+        run: |
+          python -m pytest -q tests/test_exp3_pilot2_actor_commit.py tests/test_exp3_pilot2_controls.py tests/test_exp3_pilot2_runner.py tests/test_exp3_pilot2_unified_integration.py tests/test_heldout_checkpoint.py
