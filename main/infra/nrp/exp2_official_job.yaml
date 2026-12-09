@@ -1,0 +1,55 @@
+# Official Exp2 (exp2-official-v1) NRP L40 Job: 4 L40 per job. Do not apply without owner approval.
+# Fill the <...> fields. WORKERS_PER_GPU is the packing parameter (verify with a benchmark first).
+# All jobs share one RESULTS directory on the PVC; the claim queue keeps environment-block order.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: exp2-official-l40-<batch-id>
+  namespace: <namespace>
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - {key: nvidia.com/gpu.product, operator: In, values: [NVIDIA-L40]}
+      containers:
+      - name: exp2-official
+        image: <image@sha256:digest>
+        env:
+        - {name: WORKERS_PER_GPU, value: "4"}
+        - {name: BLOCKS, value: "10"}
+        - {name: RESULTS, value: /data/exp2-official/results}
+        - {name: JAX_PLATFORMS, value: "cuda,cpu"}
+        - {name: MUJOCO_GL, value: egl}
+        - {name: PYOPENGL_PLATFORM, value: egl}
+        - {name: XLA_PYTHON_CLIENT_PREALLOCATE, value: "false"}
+        - {name: OMP_NUM_THREADS, value: "1"}
+        - {name: PYTHONUNBUFFERED, value: "1"}
+        - name: WANDB_API_KEY
+          valueFrom: {secretKeyRef: {name: <wandb-secret>, key: api-key}}
+        command: ["/bin/bash", "-c"]
+        args:
+        - |
+          set -euo pipefail
+          cd /data/repo/main && mkdir -p /data/exp2-official/logs
+          for gpu in 0 1 2 3; do
+            for slot in $(seq 1 "$WORKERS_PER_GPU"); do
+              CUDA_VISIBLE_DEVICES=$gpu MUJOCO_EGL_DEVICE_ID=$gpu python -m experiments.exp12.official_exp2_queue \
+                --results "$RESULTS" --blocks "$BLOCKS" > "/data/exp2-official/logs/$HOSTNAME-gpu$gpu-$slot.log" 2>&1 &
+              sleep 30
+            done
+          done
+          wait
+        resources:
+          limits: {nvidia.com/gpu: 4, cpu: "32", memory: 192Gi}
+          requests: {nvidia.com/gpu: 4, cpu: "32", memory: 192Gi}
+        volumeMounts:
+        - {name: data, mountPath: /data}
+      volumes:
+      - name: data
+        persistentVolumeClaim: {claimName: <pvc>}

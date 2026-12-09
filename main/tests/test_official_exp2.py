@@ -1,0 +1,161 @@
+"""CPU checks for the opt-in official Exp2 protocol (exp2-official-v1)."""
+
+import contextlib
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+from omegaconf import OmegaConf
+
+from experiments.exp1 import compose_config
+from experiments.exp12 import official_exp2 as official
+from experiments.exp12.heldout_td import td_residuals
+from experiments.exp12.official_exp2_queue import ENVIRONMENT_ORDER, claim_next, identities, run_name, try_claim
+from experiments.exp12.online_exp2_pilot import _replay_hash
+from experiments.exp12.state import latest_state_dir
+from experiments.online_exp2 import validate
+from tests.test_revised_exp2_runner import revised_cfg, wrapped_branch_env, wrapped_env
+
+CONFIGS = str(Path(__file__).resolve().parents[1] / "configs")
+
+
+def official_cfg():
+    value = revised_cfg()
+    OmegaConf.set_struct(value, False)
+    value.project_name = "official experiment two primary held out"
+    value.online_exp2.update({"protocol": "exp2-official-v1", "probe_checkpoints": [],
+                              "supplementary_project": "official experiment 2 supplementary overfit",
+                              "validation_every": 2, "heldout_raw_steps": 6})
+    return value
+
+
+def patches():
+    stack = contextlib.ExitStack()
+    stack.enter_context(patch("experiments.online_exp2.validate", return_value=(4, [4, 8], [])))
+    stack.enter_context(patch("experiments.exp12.online_exp2_diagnostic.reference_roles",
+                              return_value=((1, 8), (1, 8), (1, 8))))
+    stack.enter_context(patch("experiments.exp12.trainer.create_envs",
+                              lambda **kwargs: (wrapped_env(), wrapped_env())))
+    for target in ("online_exp2_pilot", "official_exp2", "heldout_data"):
+        stack.enter_context(patch(f"experiments.exp12.{target}._branch_env", wrapped_branch_env))
+    return stack
+
+
+class OfficialConfigTest(unittest.TestCase):
+    def test_official_schedule_and_learning_arms(self):
+        for regime in ("small", "large"):
+            cfg = compose_config(CONFIGS, "online_exp2_official_reference_" + regime,
+                                 ["env=dmc_hard", "env_name=dog-run", "seed=3"], allow_pilot=True)
+            steps, checks, probes = validate(cfg)
+            self.assertEqual(checks, [50000 * i for i in range(1, 21)])
+            self.assertEqual(probes, [])
+            self.assertEqual(list(cfg.online_exp2.measurement_raw_steps), [0, 2500, 5000])
+            cfg.online_exp2.checkpoint_raw_steps = [(i * 1000000 + 7) // 15 for i in range(1, 16)]
+            with self.assertRaises(ValueError):
+                validate(cfg)
+        self.assertEqual(official.OfficialExp2.conditions, (("small", "learning"), ("large", "learning")))
+        pilot = compose_config(CONFIGS, "online_exp2_pilot_reference_small", [], allow_pilot=True)
+        self.assertEqual(len(validate(pilot)[1]), 15)
+
+    def test_gap_math(self):
+        self.assertEqual(official.gaps({"D": 2.0, "V": 4.0, "H": 12.0}), {"gap1": 2.0, "gap2": 3.0})
+
+
+class OfficialQueueTest(unittest.TestCase):
+    def test_run_list_order(self):
+        rows = identities()
+        self.assertEqual(len(rows), 200)
+        self.assertEqual(len({run_name(r) for r in rows}), 200)
+        blocks = [r["environment"] for r in rows]
+        self.assertEqual([blocks[i * 20] for i in range(10)], list(ENVIRONMENT_ORDER))
+        for i, env in enumerate(ENVIRONMENT_ORDER):
+            self.assertEqual(set(blocks[i * 20:(i + 1) * 20]), {env})
+        self.assertEqual(rows[:2], [{"environment": "dog-run", "seed": 1, "reference_regime": "reference_small"},
+                                    {"environment": "dog-run", "seed": 1, "reference_regime": "reference_large"}])
+        self.assertEqual(len(identities(8)), 160)
+
+    def test_queue_never_skips_a_block(self):
+        with tempfile.TemporaryDirectory() as directory:
+            roots = [Path(directory) / run_name(r) for r in identities(2)]
+            done = set()
+            complete = lambda root: root in done
+            held = []
+            for expected in roots[:20]:
+                root, lock = claim_next(roots, complete)
+                self.assertEqual(root, expected)
+                held.append(lock)
+            self.assertEqual(claim_next(roots, complete)[0], roots[20])
+            held[3].close()  # a block-1 worker died: its run is claimed again before block 2 continues
+            root, lock = claim_next(roots, complete)
+            self.assertEqual(root, roots[3])
+            done.update(roots[:20])
+            self.assertIsNone(claim_next(roots[:20], complete))
+            for value in held + [lock]:
+                value.close()
+
+
+class OfficialRunTest(unittest.TestCase):
+    def test_smoke_resume_and_read_only_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory, patches(), patch.dict(
+                os.environ, {"WANDB_MODE": "offline", "WANDB_DIR": directory}):
+            root = Path(directory) / "run"
+            runner = official.OfficialExp2(official_cfg(), str(root))
+            runner.run()
+            trainer = runner.trainer
+            self.assertEqual(trainer.raw_env_steps, 8)
+            # H and V never enter the training replay; V only ever grows by its own steps.
+            self.assertEqual(len(trainer.buffer), trainer.interaction_step)
+            self.assertEqual(len(runner.validation), trainer.interaction_step // 2)
+            self.assertIsNot(runner.validation, trainer.buffer)
+            rows = [r for r in runner.rows if r["type"] == "official_diagnostic"]
+            self.assertEqual([r["checkpoint"] for r in rows], [4, 8])
+            for key in ("heldout/small_test_td_mse", "heldout/gradient_cosine",
+                        "supplementary/own/large/gap1", "supplementary/common/small/gap2",
+                        "supplementary/common/large/td_H"):
+                self.assertIn(key, rows[0])
+            self.assertEqual(set(runner._pilot_analysis()["conditions"]), {"small_learning", "large_learning"})
+            self.assertFalse(any(r["type"] == "probe" for r in runner.rows))
+            self.assertFalse(list(root.glob("diagnostics/*/small_frozen.pkl")))
+            offline = " ".join(p.name for p in Path(directory).glob("wandb/offline-run-*"))
+            for run_id in runner.wandb_ids.values():
+                self.assertIn(run_id, offline)
+
+            again = official.OfficialExp2(official_cfg(), str(root))
+            again.restore(latest_state_dir(root / "state"))
+            self.assertEqual(_replay_hash(again.validation), _replay_hash(runner.validation))
+            np.testing.assert_array_equal(again.validation_key, runner.validation_key)
+            self.assertEqual(again.trainer.logger.run_id, runner.wandb_ids["primary"])
+            self.assertEqual(json.dumps(again._state_hashes(again.trainer), sort_keys=True),
+                             json.dumps(runner._state_hashes(trainer), sort_keys=True))
+
+            # Supplementary invariance and one common target for both critics.
+            with np.load(root / "official/raw_00000008/heldout.npz") as data:
+                heldout = {k: np.asarray(data[k]) for k in official.BUFFER_FIELDS}
+            targets = []
+
+            def spy(actor, temperature, critics, *args):
+                targets.append({n: c.target for n, c in critics.items()})
+                return td_residuals(actor, temperature, critics, *args)
+
+            before = again._state_hashes(again.trainer)
+            with patch("experiments.exp12.official_exp2.td_residuals", spy):
+                metrics = again._supplementary_metrics(again.trainer, heldout, 8)
+            again._heldout_metrics(again.trainer, heldout, 8)
+            self.assertEqual(again._state_hashes(again.trainer), before)
+            reference = again.trainer._sac_agent._target_critic
+            common = targets[3:]
+            self.assertEqual(len(common), 3)
+            for entry in common:
+                self.assertIs(entry["small"], reference)
+                self.assertIs(entry["large"], reference)
+            self.assertEqual(metrics["supplementary/own/small/gap1"],
+                             metrics["supplementary/own/small/td_V"] / metrics["supplementary/own/small/td_D"])
+            again.trainer.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
