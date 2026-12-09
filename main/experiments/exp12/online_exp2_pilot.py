@@ -736,7 +736,7 @@ def pilot_checkpoint(runner, trainer):
                 "probe_done": False,
             }
             _write(path, progress)
-        for architecture, mode in CONDITIONS:
+        for architecture, mode in getattr(runner, "conditions", CONDITIONS):
             condition = architecture + "_" + mode
             if condition not in progress["branches"]:
                 np.random.set_state(original_np)

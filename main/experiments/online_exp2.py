@@ -39,6 +39,9 @@ from utils.paths import require_absolute
 def validate(cfg, branch_raw_steps=10000):
     p = cfg.online_exp2
     pilot = bool(p.get("pilot_enabled", False))
+    official = pilot and p.get("protocol") == "exp2-official-v1"
+    if official:
+        branch_raw_steps = 5000
     needed = (
         "environments",
         "training_seeds",
@@ -102,14 +105,25 @@ def validate(cfg, branch_raw_steps=10000):
             != ("myosuite" if cfg.env_name.startswith("myo-") else "dmc")
             or int(cfg.num_train_envs) != 1
             or list(p.checkpoint_raw_steps)
-            != [(i * 1000000 + 7) // 15 for i in range(1, 16)]
-            or list(p.probe_checkpoints) != list(p.checkpoint_raw_steps)
+            != (
+                [50000 * i for i in range(1, 21)]
+                if official
+                else [(i * 1000000 + 7) // 15 for i in range(1, 16)]
+            )
+            or list(p.probe_checkpoints)
+            != ([] if official else list(p.checkpoint_raw_steps))
             or measurements != sorted(set(measurements))
             or measurements != [0, branch_raw_steps // 2, branch_raw_steps]
             or measurements[-1] != branch_raw_steps
             or float(p.resource_cap_gpu_hours) < 0
         ):
             raise ValueError("invalid online Exp2 pilot protocol")
+        if official and (
+            int(p.validation_every) != 10
+            or int(p.heldout_raw_steps) != 5000
+            or list(p.checkpoint_steps) != [25000 * i for i in range(1, 21)]
+        ):
+            raise ValueError("invalid official Exp2 protocol")
         if int(p.diagnostic_save_every) < 1:
             raise ValueError("diagnostic_save_every must be positive")
     elif cfg.run_role != "dev" or float(p.resource_cap_gpu_hours) != 0:
@@ -138,7 +152,10 @@ def validate(cfg, branch_raw_steps=10000):
     checks = [int(x) for x in p.checkpoint_steps]
     probes = [int(x) for x in p.probe_checkpoints]
     if pilot:
-        from experiments.exp12.revised_exp2_population import population
+        if official:
+            from experiments.exp12.official_exp2_queue import identities as population
+        else:
+            from experiments.exp12.revised_exp2_population import population
 
         if not any(
             row["environment"] == cfg.env_name
@@ -200,6 +217,9 @@ def aggregate_run(rows, checkpoints):
 
 
 class OnlineExp2:
+    # Pilot order: frozen small, frozen large, learning small, learning large.
+    conditions = tuple((a, m) for m in ("frozen", "learning") for a in ("small", "large"))
+
     def __init__(self, cfg, root):
         cfg = deepcopy(cfg)
         self.last_step, self.checks, self.probes = validate(
@@ -280,6 +300,9 @@ class OnlineExp2:
             )
         self.rows = []
         self.fresh_done = False
+
+    def _on_step(self, trainer):
+        pass
 
     def _next_key(self):
         self.key, subkey = jax.random.split(self.key)
@@ -632,25 +655,24 @@ class OnlineExp2:
         if completed != set(self.checks):
             raise ValueError("incomplete revised pilot checkpoint coverage")
         conditions = {}
-        for architecture in ("small", "large"):
-            for mode in ("frozen", "learning"):
-                condition = architecture + "_" + mode
-                conditions[condition] = {
-                    check: [
-                        {
-                            key: row[key]
-                            for key in (
-                                "return",
-                                "end_raw_env_steps",
-                                "length",
-                                "raw_env_steps",
-                            )
-                        }
-                        for row in rows
-                        if row["condition"] == condition and row["checkpoint"] == check
-                    ]
-                    for check in self.checks
-                }
+        for architecture, mode in self.conditions:
+            condition = architecture + "_" + mode
+            conditions[condition] = {
+                check: [
+                    {
+                        key: row[key]
+                        for key in (
+                            "return",
+                            "end_raw_env_steps",
+                            "length",
+                            "raw_env_steps",
+                        )
+                    }
+                    for row in rows
+                    if row["condition"] == condition and row["checkpoint"] == check
+                ]
+                for check in self.checks
+            }
         return {
             "reference_regime": self.cfg.online_exp2.reference_regime,
             "environment": self.cfg.env_name,
@@ -783,10 +805,7 @@ class OnlineExp2:
                         "config_sha256": self.config_hash,
                         "shadow_architectures": {"small": "D2W512", "large": "D4W1536"},
                         "branch_conditions": [
-                            "small_frozen",
-                            "large_frozen",
-                            "small_learning",
-                            "large_learning",
+                            a + "_" + m for a, m in self.conditions
                         ],
                     },
                     allow_val_change=True,
@@ -799,6 +818,7 @@ class OnlineExp2:
 
         def after(trainer):
             self._check_resource_cap()
+            self._on_step(trainer)
             check = trainer.raw_env_steps if self.pilot else trainer.interaction_step
             if check in self.checks and not any(
                 (

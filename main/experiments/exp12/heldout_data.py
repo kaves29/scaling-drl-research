@@ -14,9 +14,9 @@ from scale_rl.envs.wrappers.repeat_action import executed_raw_steps, limit_raw_s
 from utils.atomic_io import atomic_write_bytes
 
 
-def collect_reference_test(cfg, trainer, parent, path, raw_steps=5000):
+def collect_reference_test(cfg, trainer, parent, path, raw_steps=5000, protocol="exp2-heldout-v1", tag=()):
     """Persist a deterministic test trajectory with a provenance-bound identity."""
-    identity = {"protocol": "exp2-heldout-v1", "parent": parent, "raw_steps": raw_steps}
+    identity = {"protocol": protocol, "parent": parent, "raw_steps": raw_steps}
     identity_hash = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     if path.exists():
         with np.load(path, allow_pickle=False) as prior:
@@ -24,7 +24,7 @@ def collect_reference_test(cfg, trainer, parent, path, raw_steps=5000):
                 raise ValueError('held-out dataset identity mismatch')
         return hashlib.sha256(path.read_bytes()).hexdigest()
     seed = _seed('exp2-heldout-reference-test', cfg.env_name, cfg.seed,
-                 cfg.online_exp2.reference_regime)
+                 cfg.online_exp2.reference_regime, *tag)
     np_state, py_state = np.random.get_state(), random.getstate()
     env = _branch_env(cfg, seed)
     rows = {k: [] for k in ('observation', 'action', 'reward', 'next_observation',
