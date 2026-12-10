@@ -44,6 +44,7 @@ The file holds:
 - `prediction_<c>`, for the full held-out set
 - `<c>_train_td_residual` and `<c>_heldout_td_residual` (256 each)
 - `<c>_gradient` and `<c>_parameter_delta` (flattened actor pytrees)
+- `mc_return` (G_t) and `mc_bootstrap` (the reference bootstrap value at every next state; only cut-off entries are used)
 - `dataset_sha256`, `checkpoint`, `checkpoint_identity` (the actor SHA-256) and `metrics_json`
 
 The held-out trajectory is `official/raw_<step>/heldout.npz` (5,000 raw steps).
@@ -54,9 +55,13 @@ The held-out trajectory is `official/raw_<step>/heldout.npz` (5,000 raw steps).
 |---|---|
 | `supplementary/<own or common>/<c>/td_D`, `td_V`, `td_H` | Mean squared TD error on equal-sized batches from training replay D, validation buffer V and held-out H |
 | `supplementary/<own or common>/<c>/gap1`, `gap2` | `td_V/td_D` and `td_H/td_V` |
+| `supplementary/mc/<c>/mse` | Mean of (Q_c(s_t, a_t) - G_t)^2 over every transition in H. G_t is the discounted return inside each episode of H. A truncated episode, or the end of the 5,000-raw-step rollout, adds gamma times the reference bootstrap: the reference target critic at the next state, with an action sampled from the reference actor, minus temperature times its log-probability. A terminated episode adds 0. The discount is the same gamma per agent step (n_step=1) as `td_residuals`. Owner-approved secondary metric (MC-return value error; Ilyas et al. 2018, arXiv 1811.02553; Fujimoto et al. 2022, arXiv 2201.12417; Garbers 2026, arXiv 2607.00452). |
+| `supplementary/mc/<c>/nmse` | `mse / var(G)`, a scale-free version |
 | `supplementary/batch_size`, `supplementary/checkpoint_raw_steps` | Batch size and step axis |
 
 W&B logging happens only when a checkpoint's diagnostics are computed for the first time. A resumed checkpoint reads `metrics.json` and logs nothing again.
+
+`heldout/<c>_reward_return_mse_complete` is kept. It averages only over transitions from terminated episodes, with no bootstrap. The MC metric averages over all of H, so the old value is not a strict subset of the logged MC values.
 
 ## Intentionally not ported
 

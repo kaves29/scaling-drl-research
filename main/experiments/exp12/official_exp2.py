@@ -53,7 +53,22 @@ def _sample(arrays, size, rng):
 
 def _load_heldout(path):
     with np.load(path, allow_pickle=False) as data:
-        return {k: np.asarray(data[k]) for k in (*BUFFER_FIELDS, "reward_to_go", "complete")}
+        return {k: np.asarray(data[k]) for k in (*BUFFER_FIELDS, "truncated", "reward_to_go", "complete")}
+
+
+def mc_returns(reward, terminated, truncated, bootstrap, gamma):
+    """Discounted return within each episode of a contiguous rollout. A truncated
+    episode or the rollout end adds gamma * bootstrap; a terminated episode adds 0."""
+    returns = np.empty(len(reward))
+    running = 0.0
+    for t in range(len(reward) - 1, -1, -1):
+        if terminated[t]:
+            running = 0.0
+        elif truncated[t] or t == len(reward) - 1:
+            running = bootstrap[t]
+        running = reward[t] + gamma * running
+        returns[t] = running
+    return returns
 
 
 def _buffer_arrays(buffer):
@@ -224,6 +239,27 @@ class OfficialExp2(OnlineExp2):
                 metrics.update({prefix + name: value for name, value in gaps(mse).items()})
         return metrics
 
+    def _mc_metrics(self, trainer, heldout, predictions, check):
+        """Truncated Monte Carlo return error on H; cut-offs bootstrap with the
+        reference target critic and actor, as in the common-target TD."""
+        actor, temperature, gamma, twin = self._td_args(trainer)
+        nxt = jnp.asarray(self._prepare(heldout)["next_observation"])
+        dist = actor(observations=nxt)
+        action = dist.sample(seed=jax.random.PRNGKey(_seed(PROTOCOL, "mc", *self.identity.values(), check)))
+        next_q = trainer._sac_agent._target_critic(observations=nxt, actions=action)
+        next_q = jnp.minimum(*next_q) if twin else next_q
+        bootstrap = np.asarray(next_q.reshape(-1) - temperature() * dist.log_prob(action).reshape(-1))
+        terminated = heldout["terminated"].reshape(-1).astype(bool)
+        returns = mc_returns(heldout["reward"].reshape(-1), terminated,
+                             heldout["truncated"].reshape(-1).astype(bool), bootstrap, gamma)
+        metrics = {}
+        for name in ("small", "large"):
+            mse = float(np.mean((predictions[name] - returns) ** 2))
+            # shortcut: nmse is nonfinite (and rejected) if G is constant; never seen on DMC/Myo rewards.
+            metrics.update({f"supplementary/mc/{name}/mse": mse,
+                            f"supplementary/mc/{name}/nmse": mse / float(np.var(returns))})
+        return metrics, {"mc_return": returns, "mc_bootstrap": bootstrap}
+
     def _log_supplementary(self, metrics):
         import wandb
 
@@ -258,8 +294,11 @@ class OfficialExp2(OnlineExp2):
         else:
             heldout = _load_heldout(heldout_path)
             primary, arrays = self._heldout_metrics(trainer, heldout, check)
+            mc, mc_arrays = self._mc_metrics(
+                trainer, heldout, {n: arrays["prediction_" + n] for n in ("small", "large")}, check)
+            arrays.update(mc_arrays)
             record = {"heldout_sha256": heldout_sha, "state": before, "primary": primary,
-                      "supplementary": self._supplementary_metrics(trainer, heldout, check)}
+                      "supplementary": {**self._supplementary_metrics(trainer, heldout, check), **mc}}
             if json.loads(json.dumps(self._state_hashes(trainer))) != before:
                 raise ValueError("official diagnostics modified training state")
             if not all(np.isfinite(v) for part in ("primary", "supplementary") for v in record[part].values()):

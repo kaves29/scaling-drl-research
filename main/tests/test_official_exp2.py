@@ -96,6 +96,16 @@ class OfficialConfigTest(unittest.TestCase):
             trainer = SimpleNamespace(cfg=cfg, _sac_agent=SimpleNamespace(actor=None, temperature=None))
             self.assertIs(official.OfficialExp2._td_args(None, trainer)[3], False)
 
+    def test_mc_returns_bootstrap_only_on_truncation(self):
+        g = 0.5
+        reward = np.array([1.0, 1.0, 1.0, 1.0, 1.0])
+        term = np.array([False, True, False, False, False])
+        trunc = np.array([False, False, False, True, False])
+        boot = np.array([9.0, 7.0, 9.0, 4.0, 2.0])  # used only at index 3 (truncated) and 4 (rollout end)
+        returns = official.mc_returns(reward, term, trunc, boot, g)
+        np.testing.assert_allclose(returns, [1 + g, 1, 1 + g * (1 + g * 4), 1 + g * 4, 1 + g * 2])
+        self.assertTrue(np.all(np.isfinite(returns)))
+
     def test_gap_math(self):
         self.assertEqual(official.gaps({"D": 2.0, "V": 4.0, "H": 12.0}), {"gap1": 2.0, "gap2": 3.0})
 
@@ -150,8 +160,11 @@ class OfficialRunTest(unittest.TestCase):
             self.assertEqual([r["checkpoint"] for r in rows], [4, 8])
             for key in ("heldout/small_test_td_mse", "heldout/gradient_cosine",
                         "supplementary/own/large/gap1", "supplementary/common/small/gap2",
-                        "supplementary/common/large/td_H"):
+                        "supplementary/common/large/td_H", "supplementary/mc/small/mse",
+                        "supplementary/mc/small/nmse", "supplementary/mc/large/mse",
+                        "supplementary/mc/large/nmse"):
                 self.assertIn(key, rows[0])
+                self.assertTrue(np.isfinite(rows[0][key]))
             self.assertEqual(set(runner._pilot_analysis()["conditions"]), {"small_learning", "large_learning"})
             self.assertFalse(any(r["type"] == "probe" for r in runner.rows))
             self.assertFalse(list(root.glob("diagnostics/*/small_frozen.pkl")))
@@ -196,6 +209,8 @@ class OfficialRunTest(unittest.TestCase):
                     for key in ("_train_td_residual", "_heldout_td_residual", "_gradient", "_parameter_delta"):
                         self.assertIn(name + key, data.files)
                     self.assertIn("prediction_" + name, data.files)
+                for key in ("mc_return", "mc_bootstrap"):
+                    self.assertIn(key, data.files)
                 for key in ("indices", "train_indices", "reward_to_go", "complete", "metrics_json",
                             "checkpoint", "checkpoint_identity", "dataset_sha256"):
                     self.assertIn(key, data.files)
