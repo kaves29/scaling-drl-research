@@ -50,8 +50,8 @@ spec:
           done
           wait
         resources:
-          limits: {nvidia.com/gpu: 4, cpu: "32", memory: 192Gi}
-          requests: {nvidia.com/gpu: 4, cpu: "32", memory: 192Gi}
+          limits: {nvidia.com/gpu: 4, cpu: "64", memory: 192Gi}
+          requests: {nvidia.com/gpu: 4, cpu: "64", memory: 192Gi}
         volumeMounts:
         - {name: data, mountPath: /data}
       volumes:
