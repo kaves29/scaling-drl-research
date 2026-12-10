@@ -21,7 +21,7 @@ spec:
       - name: exp2-official
         image: <image@sha256:digest>
         env:
-        - {name: WORKERS_PER_GPU, value: "4"}
+        - {name: WORKERS_PER_GPU, value: "7"}
         - {name: BLOCKS, value: "10"}
         - {name: RESULTS, value: /data/exp2-official/results}
         - {name: JAX_PLATFORMS, value: "cuda,cpu"}
@@ -39,8 +39,12 @@ spec:
           cd /data/repo/main && mkdir -p /data/exp2-official/logs
           for gpu in 0 1 2 3; do
             for slot in $(seq 1 "$WORKERS_PER_GPU"); do
-              CUDA_VISIBLE_DEVICES=$gpu MUJOCO_EGL_DEVICE_ID=$gpu python -m experiments.exp12.official_exp2_queue \
-                --results "$RESULTS" --blocks "$BLOCKS" > "/data/exp2-official/logs/$HOSTNAME-gpu$gpu-$slot.log" 2>&1 &
+              log="/data/exp2-official/logs/$HOSTNAME-gpu$gpu-$slot.log"
+              # Relaunch until the pool is empty; no time limit.
+              (until CUDA_VISIBLE_DEVICES=$gpu MUJOCO_EGL_DEVICE_ID=$gpu python -m experiments.exp12.official_exp2_queue \
+                  --results "$RESULTS" --blocks "$BLOCKS" >> "$log" 2>&1 && tail -n 1 "$log" | grep -q NO_UNCLAIMED_WORK; do
+                sleep 60
+              done) &
               sleep 30
             done
           done

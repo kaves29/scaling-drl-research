@@ -143,6 +143,54 @@ class OfficialQueueTest(unittest.TestCase):
                 value.close()
 
 
+class OfficialWorkerTest(unittest.TestCase):
+    def run_worker(self, roots, outcomes, slice_id="job1"):
+        """outcomes maps run name to a list of exit codes; 0 writes analysis.json."""
+        from experiments.exp12 import official_exp2_queue as queue
+
+        calls = []
+
+        def launch(root):
+            calls.append(root.name)
+            code = outcomes[root.name].pop(0) if outcomes.get(root.name) else 0
+            if code == 0:
+                (root / "analysis.json").write_text("{}")
+            return code
+
+        with contextlib.redirect_stdout(__import__("io").StringIO()) as out:
+            code = queue.work(roots, launch, slice_id)
+        return code, calls, out.getvalue()
+
+    def test_failures_never_stop_the_worker_and_skip_after_three(self):
+        with tempfile.TemporaryDirectory() as directory:
+            roots = [Path(directory) / name for name in ("a", "b", "c")]
+            code, calls, out = self.run_worker(roots, {"a": [1, 1, 1, 1], "b": [2]})
+            self.assertEqual(code, 0)
+            self.assertEqual(calls, ["a", "a", "a", "b", "b", "c"])
+            self.assertIn("SKIPPED a", out)
+            self.assertEqual(out.count("FAILED"), 4)
+            self.assertTrue(out.rstrip().endswith("NO_UNCLAIMED_WORK"))
+            self.assertFalse((roots[0] / "analysis.json").exists())
+            # A later slice retries the skipped run; its state is never deleted.
+            code, calls, _ = self.run_worker(roots, {}, slice_id="job2")
+            self.assertEqual(calls, ["a"])
+
+    def test_free_worker_picks_up_leftover_runs(self):
+        from experiments.exp12.official_exp2_queue import try_claim
+
+        with tempfile.TemporaryDirectory() as directory:
+            roots = [Path(directory) / name for name in ("a", "b", "c")]
+            for root in roots:
+                root.mkdir()
+            held = try_claim(roots[0] / ".claim.lock")  # another worker owns run a
+            _, calls, _ = self.run_worker(roots, {})
+            self.assertEqual(calls, ["b", "c"])
+            held.close()  # that worker died; a free worker resumes its leftover run
+            _, calls, out = self.run_worker(roots, {})
+            self.assertEqual(calls, ["a"])
+            self.assertIn("NO_UNCLAIMED_WORK", out)
+
+
 class OfficialRunTest(unittest.TestCase):
     def test_smoke_resume_and_read_only_diagnostics(self):
         with tempfile.TemporaryDirectory() as directory, patches(), patch.dict(

@@ -67,6 +67,39 @@ def complete(root):
     return (root / "analysis.json").is_file()
 
 
+MAX_FAILURES = 3
+
+
+def failures(root, slice_id):
+    """Failures in this slice only, so a skipped run is retried by the next slice."""
+    path = root / f".failures-{slice_id}"
+    return len(path.read_text().splitlines()) if path.is_file() else 0
+
+
+def work(roots, launch, slice_id):
+    """Claim runs until none is available; a failure never stops the worker.
+    A run that exits nonzero or incomplete 3 times in this slice is skipped; its state is kept."""
+    done = lambda root: complete(root) or failures(root, slice_id) >= MAX_FAILURES
+    while True:
+        item = claim_next(roots, done)
+        if item is None:
+            print("NO_UNCLAIMED_WORK", flush=True)
+            return 0
+        root, lock = item
+        print("STARTED", root.name, flush=True)
+        with lock:
+            code = launch(root)
+            if code == 0 and complete(root):
+                print("COMPLETED", root.name, flush=True)
+                continue
+            with (root / f".failures-{slice_id}").open("a") as record:
+                record.write(f"{code}\n")
+            count = failures(root, slice_id)
+            print("FAILED", root.name, code, count, flush=True)
+            if count >= MAX_FAILURES:
+                print("SKIPPED", root.name, flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(__doc__)
     parser.add_argument("--results", type=Path, required=True)
@@ -84,26 +117,16 @@ def main():
     results = args.results.resolve()
     by_root = {results / run_name(row): row for row in rows}
     main_dir = Path(__file__).resolve().parents[2]
-    while True:
-        item = claim_next(list(by_root), complete)
-        if item is None:
-            print("NO_UNCLAIMED_WORK", flush=True)
-            return 0
-        root, lock = item
-        print("STARTED", root.name, flush=True)
-        with lock, (root / "process.log").open("ab") as log:
-            code = subprocess.call(
+
+    def launch(root):
+        with (root / "process.log").open("ab") as log:
+            return subprocess.call(
                 [sys.executable, "-m", "experiments.exp12.official_exp2", "--output", str(root),
                  "--identity", json.dumps(by_root[root])],
                 cwd=main_dir, stdout=log, stderr=subprocess.STDOUT, env=os.environ.copy())
-        if code != 0:
-            # Leave the run resumable; stop this worker rather than skipping ahead.
-            print("FAILED", root.name, code, flush=True)
-            return code
-        print("COMPLETED" if complete(root) else "STOPPED", root.name, flush=True)
-        if not complete(root):
-            return 75
 
+    slice_id = os.environ.get("SLURM_JOB_ID") or os.environ.get("HOSTNAME", "local")
+    return work(list(by_root), launch, slice_id)
 
 if __name__ == "__main__":
     sys.exit(main())
