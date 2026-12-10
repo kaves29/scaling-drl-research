@@ -89,8 +89,13 @@ def validate(cfg, branch_raw_steps=10000):
             or p.reference_critic is not None
             or p.intervention_updates is not None
             or int(p.branch_raw_steps) != branch_raw_steps
-            or int(p.reference_raw_steps) != 1000000
-            or int(p.training_interactions) != 500000
+            or (
+                not official
+                and (
+                    int(p.reference_raw_steps) != 1000000
+                    or int(p.training_interactions) != 500000
+                )
+            )
             or (
                 cfg.probe.rounds,
                 cfg.probe.steps,
@@ -104,11 +109,10 @@ def validate(cfg, branch_raw_steps=10000):
             or cfg.env.env_type
             != ("myosuite" if cfg.env_name.startswith("myo-") else "dmc")
             or int(cfg.num_train_envs) != 1
-            or list(p.checkpoint_raw_steps)
-            != (
-                [50000 * i for i in range(1, 21)]
-                if official
-                else [(i * 1000000 + 7) // 15 for i in range(1, 16)]
+            or (
+                not official
+                and list(p.checkpoint_raw_steps)
+                != [(i * 1000000 + 7) // 15 for i in range(1, 16)]
             )
             or list(p.probe_checkpoints)
             != ([] if official else list(p.checkpoint_raw_steps))
@@ -118,10 +122,17 @@ def validate(cfg, branch_raw_steps=10000):
             or float(p.resource_cap_gpu_hours) < 0
         ):
             raise ValueError("invalid online Exp2 pilot protocol")
+        if official:
+            from experiments.exp12.official_exp2_queue import schedule
+
+            expected = schedule(cfg.env_name)
         if official and (
             int(p.validation_every) != 10
             or int(p.heldout_raw_steps) != 5000
-            or list(p.checkpoint_steps) != [25000 * i for i in range(1, 21)]
+            or any(
+                OmegaConf.to_object(p[k]) != v if isinstance(v, list) else int(p[k]) != v
+                for k, v in expected.items()
+            )
         ):
             raise ValueError("invalid official Exp2 protocol")
         if int(p.diagnostic_save_every) < 1:

@@ -15,6 +15,17 @@ SEEDS = tuple(range(1, 11))
 REGIMES = ("reference_small", "reference_large")
 
 
+def schedule(environment):
+    """Exp1 raw-step budget (scripts/check_exp12_campaign_inventory.budget) and
+    20 evenly spaced checkpoints; action_repeat=2, so interactions = raw // 2."""
+    if environment not in ENVIRONMENT_ORDER:
+        raise ValueError("environment outside the official Exp2 run list")
+    budget = 500_000 if environment in ("swimmer-swimmer15", "hopper-hop") else 1_000_000
+    raw = [budget * i // 20 for i in range(1, 21)]
+    return {"reference_raw_steps": budget, "training_interactions": budget // 2,
+            "checkpoint_raw_steps": raw, "checkpoint_steps": [x // 2 for x in raw]}
+
+
 def identities(blocks=None):
     """Environment blocks in owner order; within a block, seed-major then regime."""
     return [{"environment": env, "seed": seed, "reference_regime": regime}

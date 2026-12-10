@@ -2,6 +2,7 @@
 rollout, validation buffer V and read-only supplementary TD evaluation."""
 import argparse
 import hashlib
+import io
 import json
 import os
 import pickle
@@ -13,6 +14,7 @@ from types import SimpleNamespace
 import jax
 import jax.numpy as jnp
 import numpy as np
+from jax.flatten_util import ravel_pytree
 from omegaconf import OmegaConf
 
 from experiments.exp1 import compose_config
@@ -47,6 +49,11 @@ def _sample(arrays, size, rng):
     count = len(arrays["observation"])
     indices = rng.choice(count, size, replace=False)
     return {k: np.asarray(arrays[k][indices]) for k in BUFFER_FIELDS}
+
+
+def _load_heldout(path):
+    with np.load(path, allow_pickle=False) as data:
+        return {k: np.asarray(data[k]) for k in (*BUFFER_FIELDS, "reward_to_go", "complete")}
 
 
 def _buffer_arrays(buffer):
@@ -147,12 +154,15 @@ class OfficialExp2(OnlineExp2):
         return batch
 
     def _heldout_metrics(self, trainer, heldout, check):
-        """Primary held-out diagnostics, as in exp2-heldout-v1."""
+        """Primary held-out diagnostics and per-sample arrays, as in exp2-heldout-v1."""
         seed = _seed(PROTOCOL, "heldout-diagnostic", *self.identity.values(), check)
         rng = np.random.default_rng(seed)
         size = min(256, len(heldout["observation"]), len(trainer.buffer))
-        test = self._prepare(_sample(heldout, size, rng))
-        train = self._prepare(_sample(_buffer_arrays(trainer.buffer), size, rng))
+        indices = rng.choice(len(heldout["observation"]), size, replace=False)
+        train_indices = rng.choice(len(trainer.buffer), size, replace=False)
+        test = self._prepare({k: heldout[k][indices] for k in BUFFER_FIELDS})
+        train = self._prepare({k: v[train_indices] for k, v in _buffer_arrays(trainer.buffer).items()})
+        obs = self._prepare(heldout)["observation"]
         actor, temperature, gamma, twin = self._td_args(trainer)
         key = jax.random.PRNGKey(seed)
         train_res = td_residuals(actor, temperature, self.shadows, train, key, gamma, 1, twin)
@@ -164,12 +174,29 @@ class OfficialExp2(OnlineExp2):
             "heldout/update_cosine": gradient_cosine(records["small"]["parameter_delta"],
                                                      records["large"]["parameter_delta"]),
         }
+        complete = heldout["complete"].astype(bool)
+        arrays = {"indices": indices, "train_indices": train_indices,
+                  "reward_to_go": heldout["reward_to_go"], "complete": complete}
         for name in ("small", "large"):
+            critic = self.shadows[name].critic
+            prediction = np.concatenate([np.asarray(
+                jnp.minimum(*q) if twin else q).reshape(-1) for q in (
+                critic(observations=jnp.asarray(obs[i:i + 256]), actions=jnp.asarray(heldout["action"][i:i + 256]))
+                for i in range(0, len(obs), 256))])
+            arrays.update({f"prediction_{name}": prediction, f"{name}_train_td_residual": train_res[name],
+                           f"{name}_heldout_td_residual": test_res[name]})
+            for field in ("gradient", "parameter_delta"):
+                arrays[f"{name}_{field}"] = np.asarray(ravel_pytree(records[name][field])[0])
             metrics[f"heldout/{name}_train_td_mse"] = float(np.mean(train_res[name] ** 2))
             metrics[f"heldout/{name}_test_td_mse"] = float(np.mean(test_res[name] ** 2))
             metrics[f"heldout/{name}_gradient_norm"] = float(records[name]["gradient_norm"])
             metrics[f"heldout/{name}_delta_norm"] = float(records[name]["delta_norm"])
-        return metrics
+            if complete.any():  # pilot convention: omitted when no episode terminated
+                metrics[f"heldout/{name}_reward_return_mse_complete"] = float(
+                    np.mean((prediction[complete] - heldout["reward_to_go"][complete]) ** 2))
+        if not all(np.all(np.isfinite(v)) for k, v in arrays.items() if k not in ("indices", "train_indices")):
+            raise ValueError("nonfinite official diagnostic array")
+        return metrics, arrays
 
     def _supplementary_metrics(self, trainer, heldout, check):
         """Read-only TD error on equal-sized D, V and H batches; own and common target."""
@@ -223,26 +250,34 @@ class OfficialExp2(OnlineExp2):
         if json.loads(json.dumps(self._state_hashes(trainer))) != before:
             raise ValueError("held-out collection modified training state")
         metrics_path = directory / "metrics.json"
-        if metrics_path.exists():
+        fresh = not metrics_path.exists()
+        if not fresh:
             record = json.loads(metrics_path.read_text())
             if record["heldout_sha256"] != heldout_sha or record["state"] != before:
                 raise ValueError("official diagnostic resume mismatch")
         else:
-            with np.load(heldout_path, allow_pickle=False) as data:
-                heldout = {k: np.asarray(data[k]) for k in BUFFER_FIELDS}
-            record = {"heldout_sha256": heldout_sha, "state": before,
-                      "primary": self._heldout_metrics(trainer, heldout, check),
+            heldout = _load_heldout(heldout_path)
+            primary, arrays = self._heldout_metrics(trainer, heldout, check)
+            record = {"heldout_sha256": heldout_sha, "state": before, "primary": primary,
                       "supplementary": self._supplementary_metrics(trainer, heldout, check)}
             if json.loads(json.dumps(self._state_hashes(trainer))) != before:
                 raise ValueError("official diagnostics modified training state")
             if not all(np.isfinite(v) for part in ("primary", "supplementary") for v in record[part].values()):
                 raise ValueError("nonfinite official diagnostic")
+            # Pilot exp2-heldout-v1 per-checkpoint format; written before metrics.json marks completion.
+            arrays.update(dataset_sha256=np.asarray(heldout_sha), checkpoint=np.asarray(check),
+                          checkpoint_identity=np.asarray(dataset["actor_sha256"]),
+                          metrics_json=np.asarray(json.dumps(primary, allow_nan=False)))
+            buffer = io.BytesIO()
+            np.savez_compressed(buffer, **arrays)
+            atomic_write_bytes(directory / "diagnostics.npz", buffer.getvalue())
             atomic_write_text(metrics_path, json.dumps(record, sort_keys=True, allow_nan=False))
-        import wandb
+            import wandb
 
-        if wandb.run is not None:
-            wandb.log({**record["primary"], "heldout/checkpoint_raw_steps": check})
-        self._log_supplementary({**record["supplementary"], "supplementary/checkpoint_raw_steps": check})
+            # Logged only when freshly computed, so a resumed checkpoint is never logged twice.
+            if wandb.run is not None:
+                wandb.log({**record["primary"], "heldout/checkpoint_raw_steps": check})
+            self._log_supplementary({**record["supplementary"], "supplementary/checkpoint_raw_steps": check})
         self.rows.append({"type": "official_diagnostic", **self.identity, "checkpoint": check,
                           "heldout_sha256": heldout_sha, **record["primary"], **record["supplementary"]})
         super()._checkpoint(trainer)
@@ -283,11 +318,14 @@ class OfficialExp2(OnlineExp2):
 
 
 def compose_official_config(identity):
+    from experiments.exp12.official_exp2_queue import schedule
+
     group = dict(ENVIRONMENTS)[identity["environment"]]
+    steps = [f"online_exp2.{k}={json.dumps(v)}" for k, v in schedule(identity["environment"]).items()]
     return compose_config(str(Path(__file__).parents[2] / "configs"),
                           "online_exp2_official_" + identity["reference_regime"],
                           ["env=" + group, "env_name=" + identity["environment"],
-                           "seed=" + str(identity["seed"])], allow_pilot=True)
+                           "seed=" + str(identity["seed"]), *steps], allow_pilot=True)
 
 
 def bind_output(root, identity):

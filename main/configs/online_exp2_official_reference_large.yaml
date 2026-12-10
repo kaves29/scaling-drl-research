@@ -14,10 +14,6 @@ online_exp2:
   reference_regime: reference_large
   environments: [dog-run, humanoid-run, myo-key-turn, myo-pen-twirl, myo-pose-hard, swimmer-swimmer15, hopper-hop, dog-trot, humanoid-walk, humanoid-stand]
   training_seeds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-  training_interactions: 500000
-  reference_raw_steps: 1000000
-  checkpoint_steps: [25000, 50000, 75000, 100000, 125000, 150000, 175000, 200000, 225000, 250000, 275000, 300000, 325000, 350000, 375000, 400000, 425000, 450000, 475000, 500000]
-  checkpoint_raw_steps: [50000, 100000, 150000, 200000, 250000, 300000, 350000, 400000, 450000, 500000, 550000, 600000, 650000, 700000, 750000, 800000, 850000, 900000, 950000, 1000000]
   probe_checkpoints: []
   branch_raw_steps: 5000
   measurement_raw_steps: [0, 2500, 5000]

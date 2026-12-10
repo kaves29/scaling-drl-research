@@ -6,7 +6,8 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 from omegaconf import OmegaConf
@@ -14,10 +15,12 @@ from omegaconf import OmegaConf
 from experiments.exp1 import compose_config
 from experiments.exp12 import official_exp2 as official
 from experiments.exp12.heldout_td import td_residuals
-from experiments.exp12.official_exp2_queue import ENVIRONMENT_ORDER, claim_next, identities, run_name, try_claim
+from experiments.exp12.official_exp2_queue import (ENVIRONMENT_ORDER, claim_next, identities, run_name,
+                                                   schedule, try_claim)
 from experiments.exp12.online_exp2_pilot import _replay_hash
 from experiments.exp12.state import latest_state_dir
 from experiments.online_exp2 import validate
+from scripts.check_exp12_campaign_inventory import budget as exp1_budget
 from tests.test_revised_exp2_runner import revised_cfg, wrapped_branch_env, wrapped_env
 
 CONFIGS = str(Path(__file__).resolve().parents[1] / "configs")
@@ -48,8 +51,8 @@ def patches():
 class OfficialConfigTest(unittest.TestCase):
     def test_official_schedule_and_learning_arms(self):
         for regime in ("small", "large"):
-            cfg = compose_config(CONFIGS, "online_exp2_official_reference_" + regime,
-                                 ["env=dmc_hard", "env_name=dog-run", "seed=3"], allow_pilot=True)
+            cfg = official.compose_official_config(
+                {"environment": "dog-run", "seed": 3, "reference_regime": "reference_" + regime})
             steps, checks, probes = validate(cfg)
             self.assertEqual(checks, [50000 * i for i in range(1, 21)])
             self.assertEqual(probes, [])
@@ -60,6 +63,38 @@ class OfficialConfigTest(unittest.TestCase):
         self.assertEqual(official.OfficialExp2.conditions, (("small", "learning"), ("large", "learning")))
         pilot = compose_config(CONFIGS, "online_exp2_pilot_reference_small", [], allow_pilot=True)
         self.assertEqual(len(validate(pilot)[1]), 15)
+
+    def test_per_environment_exp1_budgets(self):
+        self.assertEqual(len(ENVIRONMENT_ORDER), 10)
+        for env in ENVIRONMENT_ORDER:
+            raw = exp1_budget(env)
+            self.assertEqual(raw, 500_000 if env in ("swimmer-swimmer15", "hopper-hop") else 1_000_000)
+            cfg = official.compose_official_config({"environment": env, "seed": 1,
+                                                    "reference_regime": "reference_small"})
+            steps, checks, _ = validate(cfg)
+            p = cfg.online_exp2
+            self.assertEqual(checks, [raw // 20 * i for i in range(1, 21)])
+            self.assertEqual(checks[-1], raw)
+            self.assertEqual(steps, raw // 2)
+            self.assertEqual((int(p.reference_raw_steps), int(p.training_interactions)), (raw, raw // 2))
+            self.assertEqual(list(p.checkpoint_steps), [raw // 40 * i for i in range(1, 21)])
+            self.assertEqual(schedule(env)["checkpoint_raw_steps"], checks)
+            for field, wrong in (("reference_raw_steps", 2 * raw), ("training_interactions", raw),
+                                 ("checkpoint_steps", [c // 4 for c in checks])):
+                bad = official.compose_official_config({"environment": env, "seed": 1,
+                                                        "reference_regime": "reference_small"})
+                bad.online_exp2[field] = wrong
+                with self.assertRaises(ValueError):
+                    validate(bad)
+
+    def test_single_critic_td_residual(self):
+        for env in ("dog-run", "myo-key-turn"):
+            cfg = official.compose_official_config({"environment": env, "seed": 1,
+                                                    "reference_regime": "reference_large"})
+            self.assertFalse(cfg.env.episodic)
+            self.assertFalse(cfg.agent.critic_use_cdq)
+            trainer = SimpleNamespace(cfg=cfg, _sac_agent=SimpleNamespace(actor=None, temperature=None))
+            self.assertIs(official.OfficialExp2._td_args(None, trainer)[3], False)
 
     def test_gap_math(self):
         self.assertEqual(official.gaps({"D": 2.0, "V": 4.0, "H": 12.0}), {"gap1": 2.0, "gap2": 3.0})
@@ -144,7 +179,8 @@ class OfficialRunTest(unittest.TestCase):
             before = again._state_hashes(again.trainer)
             with patch("experiments.exp12.official_exp2.td_residuals", spy):
                 metrics = again._supplementary_metrics(again.trainer, heldout, 8)
-            again._heldout_metrics(again.trainer, heldout, 8)
+            again._heldout_metrics(again.trainer, official._load_heldout(
+                root / "official/raw_00000008/heldout.npz"), 8)
             self.assertEqual(again._state_hashes(again.trainer), before)
             reference = again.trainer._sac_agent._target_critic
             common = targets[3:]
@@ -154,6 +190,30 @@ class OfficialRunTest(unittest.TestCase):
                 self.assertIs(entry["large"], reference)
             self.assertEqual(metrics["supplementary/own/small/gap1"],
                              metrics["supplementary/own/small/td_V"] / metrics["supplementary/own/small/td_D"])
+            # Ported pilot metrics and per-checkpoint arrays.
+            with np.load(root / "official/raw_00000008/diagnostics.npz", allow_pickle=False) as data:
+                for name in ("small", "large"):
+                    for key in ("_train_td_residual", "_heldout_td_residual", "_gradient", "_parameter_delta"):
+                        self.assertIn(name + key, data.files)
+                    self.assertIn("prediction_" + name, data.files)
+                for key in ("indices", "train_indices", "reward_to_go", "complete", "metrics_json",
+                            "checkpoint", "checkpoint_identity", "dataset_sha256"):
+                    self.assertIn(key, data.files)
+            heldout = official._load_heldout(root / "official/raw_00000008/heldout.npz")
+            heldout["complete"] = np.ones_like(heldout["complete"])
+            primary, _ = again._heldout_metrics(again.trainer, heldout, 8)
+            for name in ("small", "large"):
+                for key in ("train_td_mse", "test_td_mse", "gradient_norm", "delta_norm",
+                            "reward_return_mse_complete"):
+                    self.assertIn(f"heldout/{name}_{key}", primary)
+
+            # Resuming a finished checkpoint never re-logs to W&B.
+            with patch("wandb.run", MagicMock()), patch("wandb.log") as log, \
+                    patch.object(again, "_log_supplementary") as supplementary, \
+                    patch("experiments.online_exp2.OnlineExp2._checkpoint"):
+                again._checkpoint(again.trainer)
+            log.assert_not_called()
+            supplementary.assert_not_called()
             again.trainer.close()
 
 
