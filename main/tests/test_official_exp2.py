@@ -106,6 +106,11 @@ class OfficialConfigTest(unittest.TestCase):
         np.testing.assert_allclose(returns, [1 + g, 1, 1 + g * (1 + g * 4), 1 + g * 4, 1 + g * 2])
         self.assertTrue(np.all(np.isfinite(returns)))
 
+    def test_nmse_nan_on_constant_returns(self):
+        with self.assertLogs(official.__name__, "WARNING"):
+            self.assertTrue(np.isnan(official.normalized_mse(1.0, np.full(5, 3.0))))
+        self.assertEqual(official.normalized_mse(2.0, np.array([0.0, 2.0])), 2.0)
+
     def test_gap_math(self):
         self.assertEqual(official.gaps({"D": 2.0, "V": 4.0, "H": 12.0}), {"gap1": 2.0, "gap2": 3.0})
 
@@ -192,6 +197,27 @@ class OfficialWorkerTest(unittest.TestCase):
 
 
 class OfficialRunTest(unittest.TestCase):
+    def test_constant_returns_log_nan_nmse_and_run_continues(self):
+        with tempfile.TemporaryDirectory() as directory, patches(), patch.dict(
+                os.environ, {"WANDB_MODE": "offline", "WANDB_DIR": directory}), patch(
+                "experiments.exp12.official_exp2.mc_returns", lambda reward, *a: np.full(len(reward), 2.0)):
+            root = Path(directory) / "run"
+            cfg = official_cfg()
+            cfg.seed = int(cfg.seed) + 1  # own W&B ids: the smoke test reuses the default identity in-process
+            runner = official.OfficialExp2(cfg, str(root))
+            runner.run()
+            rows = [r for r in runner.rows if r["type"] == "official_diagnostic"]
+            self.assertEqual([r["checkpoint"] for r in rows], [4, 8])
+            for row in rows:
+                self.assertIsNone(row["supplementary/mc/small/nmse"])
+                self.assertTrue(np.isfinite(row["supplementary/mc/small/mse"]))
+            with np.load(root / "official/raw_00000008/diagnostics.npz") as data:
+                self.assertTrue(np.isnan(data["mc_nmse_large"]))
+            record = json.loads((root / "official/raw_00000008/metrics.json").read_text())
+            self.assertTrue(np.isnan(record["supplementary"]["supplementary/mc/large/nmse"]))
+            runner.trainer.close()
+            __import__("wandb").teardown()  # W&B caches WANDB_DIR per process; reset it for the next test
+
     def test_smoke_resume_and_read_only_diagnostics(self):
         with tempfile.TemporaryDirectory() as directory, patches(), patch.dict(
                 os.environ, {"WANDB_MODE": "offline", "WANDB_DIR": directory}):

@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import io
 import json
+import logging
 import os
 import pickle
 import random
@@ -30,6 +31,7 @@ from scale_rl.buffers import create_buffer
 from utils.atomic_io import atomic_write_bytes, atomic_write_text
 
 PROTOCOL = "exp2-official-v1"
+LOG = logging.getLogger(__name__)
 BUFFER_FIELDS = {"observation": "_observations", "action": "_actions", "reward": "_rewards",
                  "terminated": "_terminateds", "next_observation": "_next_observations"}
 
@@ -54,6 +56,16 @@ def _sample(arrays, size, rng):
 def _load_heldout(path):
     with np.load(path, allow_pickle=False) as data:
         return {k: np.asarray(data[k]) for k in (*BUFFER_FIELDS, "truncated", "reward_to_go", "complete")}
+
+
+def normalized_mse(mse, returns):
+    """mse / var(G); NaN with a warning when G is (near-)constant, so the run continues."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        value = float(np.float64(mse) / np.var(returns))
+    if not np.isfinite(value):
+        LOG.warning("Monte Carlo nmse undefined: return variance %r; logged as NaN", float(np.var(returns)))
+        return float("nan")
+    return value
 
 
 def mc_returns(reward, terminated, truncated, bootstrap, gamma):
@@ -252,13 +264,13 @@ class OfficialExp2(OnlineExp2):
         terminated = heldout["terminated"].reshape(-1).astype(bool)
         returns = mc_returns(heldout["reward"].reshape(-1), terminated,
                              heldout["truncated"].reshape(-1).astype(bool), bootstrap, gamma)
-        metrics = {}
+        metrics, arrays = {}, {"mc_return": returns, "mc_bootstrap": bootstrap}
         for name in ("small", "large"):
             mse = float(np.mean((predictions[name] - returns) ** 2))
-            # shortcut: nmse is nonfinite (and rejected) if G is constant; never seen on DMC/Myo rewards.
-            metrics.update({f"supplementary/mc/{name}/mse": mse,
-                            f"supplementary/mc/{name}/nmse": mse / float(np.var(returns))})
-        return metrics, {"mc_return": returns, "mc_bootstrap": bootstrap}
+            nmse = normalized_mse(mse, returns)
+            metrics.update({f"supplementary/mc/{name}/mse": mse, f"supplementary/mc/{name}/nmse": nmse})
+            arrays[f"mc_nmse_{name}"] = np.asarray(nmse)
+        return metrics, arrays
 
     def _log_supplementary(self, metrics):
         import wandb
@@ -301,7 +313,8 @@ class OfficialExp2(OnlineExp2):
                       "supplementary": {**self._supplementary_metrics(trainer, heldout, check), **mc}}
             if json.loads(json.dumps(self._state_hashes(trainer))) != before:
                 raise ValueError("official diagnostics modified training state")
-            if not all(np.isfinite(v) for part in ("primary", "supplementary") for v in record[part].values()):
+            if not all(np.isfinite(v) for part in ("primary", "supplementary") for k, v in record[part].items()
+                       if not k.endswith("/mc/small/nmse") and not k.endswith("/mc/large/nmse")):
                 raise ValueError("nonfinite official diagnostic")
             # Pilot exp2-heldout-v1 per-checkpoint format; written before metrics.json marks completion.
             arrays.update(dataset_sha256=np.asarray(heldout_sha), checkpoint=np.asarray(check),
@@ -310,7 +323,8 @@ class OfficialExp2(OnlineExp2):
             buffer = io.BytesIO()
             np.savez_compressed(buffer, **arrays)
             atomic_write_bytes(directory / "diagnostics.npz", buffer.getvalue())
-            atomic_write_text(metrics_path, json.dumps(record, sort_keys=True, allow_nan=False))
+            # NaN is allowed only for the undefined MC nmse; everything else passed the finiteness check.
+            atomic_write_text(metrics_path, json.dumps(record, sort_keys=True))
             import wandb
 
             # Logged only when freshly computed, so a resumed checkpoint is never logged twice.
@@ -318,7 +332,9 @@ class OfficialExp2(OnlineExp2):
                 wandb.log({**record["primary"], "heldout/checkpoint_raw_steps": check})
             self._log_supplementary({**record["supplementary"], "supplementary/checkpoint_raw_steps": check})
         self.rows.append({"type": "official_diagnostic", **self.identity, "checkpoint": check,
-                          "heldout_sha256": heldout_sha, **record["primary"], **record["supplementary"]})
+                          "heldout_sha256": heldout_sha, **record["primary"],
+                          # online_exp2.jsonl forbids NaN: an undefined nmse is stored as null there.
+                          **{k: None if v != v else v for k, v in record["supplementary"].items()}})
         super()._checkpoint(trainer)
 
     def _save_shadow(self, path):
