@@ -362,6 +362,27 @@ class OfficialExp2(OnlineExp2):
         restore_env(self.validation_env, state["env"])
         self.validation_obs = state["observation"]
         self.validation_key = jnp.asarray(state["key"])
+        if self.source_mismatch:
+            self._record_source_mismatch()
+
+    def _record_source_mismatch(self):
+        """Durable record of an allowed resume under another commit; the first entry stays the original source."""
+        path = self.root / "source_history.json"
+        history = json.loads(path.read_text()) if path.is_file() else [
+            {"source_commit": self.source_mismatch["saved_source_commit"],
+             "source_sha256": self.source_mismatch["saved_source_sha256"], "checkpoint": 0}]
+        check = int(self.trainer.raw_env_steps)
+        history.append({"source_commit": self.source_commit, "source_sha256": self.source_hash, "checkpoint": check})
+        atomic_write_text(path, json.dumps(history, sort_keys=True))
+        self.rows.append({"type": "source_mismatch_resume", **self.identity, "checkpoint": check,
+                          **self.source_mismatch, "running_source_commit": self.source_commit,
+                          "running_source_sha256": self.source_hash})
+        import wandb
+
+        if wandb.run is not None:
+            commits = [entry["source_commit"] for entry in history]
+            wandb.config.update({"source_commits": commits}, allow_val_change=True)
+            wandb.run.summary["source_commits"] = commits
 
     def run(self):
         try:

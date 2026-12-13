@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import os
 import random
 import subprocess
 import time
@@ -755,13 +756,30 @@ class OnlineExp2:
 
         manifest = json.loads((path / "online_exp2_manifest.json").read_text())
         data = (path / "online_exp2.msgpack").read_bytes()
+        source_changed = (
+            manifest["source_commit"] != self.source_commit
+            or manifest["source_sha256"] != self.source_hash
+        )
+        # Opt-in, official Exp2 only: the flag must name the saved run's exact commit.
+        mismatch_allowed = (
+            self.cfg.online_exp2.get("protocol") == "exp2-official-v1"
+            and os.environ.get("EXP2_ALLOW_SOURCE_MISMATCH_RESUME")
+            == manifest["source_commit"]
+        )
         if (
             manifest["config_sha256"] != self.config_hash
-            or manifest["source_commit"] != self.source_commit
-            or manifest["source_sha256"] != self.source_hash
+            or (source_changed and not mismatch_allowed)
             or manifest["payload_sha256"] != _sha(data)
         ):
             raise ValueError("online Exp2 checkpoint identity mismatch")
+        self.source_mismatch = (
+            {
+                "saved_source_commit": manifest["source_commit"],
+                "saved_source_sha256": manifest["source_sha256"],
+            }
+            if source_changed
+            else None
+        )
         self.trainer.restore(path, replay_loaded=replay_loaded)
         target = {
             name: {

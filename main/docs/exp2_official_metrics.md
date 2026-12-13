@@ -68,3 +68,28 @@ W&B logging happens only when a checkpoint's diagnostics are computed for the fi
 - **Exp1 plasticity probes and the pilot frozen-branch probes.** The official protocol disables probes: `_probe` does nothing, `probe_checkpoints` is `[]`, and the only conditions are `small_learning` and `large_learning`.
 - **The pilot's per-checkpoint `heldout_reference.npz` dataset.** It is replaced by a fresh held-out trajectory at each checkpoint.
 - **Actor-intervention `loss` and `entropy`.** These values exist in the intervention records but were not logged in the pilot either.
+
+## Resuming under a different commit (reruns only)
+
+A saved run normally resumes only under the commit that wrote it. `OnlineExp2.restore` compares `source_commit` and `source_sha256`. To rerun a run that halted on a non-finite Monte Carlo `nmse` with the fixed code, set:
+
+```
+EXP2_ALLOW_SOURCE_MISMATCH_RESUME=<saved run's full source_commit SHA>
+```
+
+The resume is allowed only when all of the following hold:
+
+- The protocol is `exp2-official-v1`.
+- The variable equals the saved commit exactly.
+- The config hash and payload hash match.
+- All later identity, W&B-id, held-out and state checks pass.
+
+Without the variable, the strict check is unchanged.
+
+An allowed resume is recorded in three places:
+
+- `source_history.json` in the run directory. The first entry is the original source; each resume appends the running source and the raw-step checkpoint it resumed from.
+- A `source_mismatch_resume` row in `online_exp2.jsonl`.
+- `source_commits` in the W&B config and summary of the same primary run.
+
+The rerun continues from the last saved checkpoint under the same W&B run id. A test checks that the reference, shadow and V state at the next checkpoint equal those of an uninterrupted run. The halted checkpoint's diagnostics were never written, so they are computed once, after the resume. A run that halted inside a branch has a `diagnostics/raw_<step>/progress.pkl` bound to the old source. That case is not covered: it still fails the branch identity check.

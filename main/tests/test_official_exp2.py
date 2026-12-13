@@ -197,6 +197,65 @@ class OfficialWorkerTest(unittest.TestCase):
 
 
 class OfficialRunTest(unittest.TestCase):
+    def test_source_mismatch_resume_after_nmse_halt(self):
+        import wandb
+
+        def strict_nmse(mse, returns):  # pre-fix behavior: halt at checkpoint 8 (calls 3+)
+            calls.append(1)
+            if halt and len(calls) > 2:
+                raise ValueError("nonfinite official diagnostic")
+            return 1.0
+
+        def new_source(runner):
+            runner.source_commit, runner.source_hash = "f" * 40, "fixed-source"
+            return runner
+
+        cfg = lambda: (lambda c: (setattr(c, "seed", int(c.seed) + 2), c)[1])(official_cfg())
+        with tempfile.TemporaryDirectory() as directory, patches(), patch.dict(
+                os.environ, {"WANDB_MODE": "offline", "WANDB_DIR": directory}):
+            calls, halt = [], False
+            with patch("experiments.exp12.official_exp2.normalized_mse", strict_nmse):
+                reference = official.OfficialExp2(cfg(), str(Path(directory) / "reference"))
+                reference.run()
+            wandb.teardown()
+            root = Path(directory) / "run"
+            calls, halt = [], True
+            first = official.OfficialExp2(cfg(), str(root))
+            saved = (first.source_commit, first.source_hash)
+            with patch("experiments.exp12.official_exp2.normalized_mse", strict_nmse), \
+                    self.assertRaises(ValueError):
+                first.run()
+            wandb.teardown()
+            self.assertFalse((root / "official/raw_00000008/metrics.json").exists())
+
+            with self.assertRaisesRegex(ValueError, "checkpoint identity mismatch"):
+                new_source(official.OfficialExp2(cfg(), str(root))).run()
+            wandb.teardown()
+            with patch.dict(os.environ, {"EXP2_ALLOW_SOURCE_MISMATCH_RESUME": "0" * 40}), \
+                    self.assertRaisesRegex(ValueError, "checkpoint identity mismatch"):
+                new_source(official.OfficialExp2(cfg(), str(root))).run()
+            wandb.teardown()
+
+            with patch.dict(os.environ, {"EXP2_ALLOW_SOURCE_MISMATCH_RESUME": saved[0]}):
+                resumed = new_source(official.OfficialExp2(cfg(), str(root)))
+                resumed.run()
+            self.assertTrue((root / "analysis.json").is_file())
+            history = json.loads((root / "source_history.json").read_text())
+            self.assertEqual([(h["source_commit"], h["source_sha256"]) for h in history],
+                             [saved, ("f" * 40, "fixed-source")])
+            self.assertEqual(history[1]["checkpoint"], 4)
+            row = [r for r in resumed.rows if r["type"] == "source_mismatch_resume"]
+            self.assertEqual(len(row), 1)
+            self.assertEqual(resumed.trainer.logger.run_id, reference.wandb_ids["primary"])
+            # Same training trajectory as the uninterrupted run.
+            states = [json.loads((r / "official/raw_00000008/metrics.json").read_text())["state"]
+                      for r in (Path(directory) / "reference", root)]
+            self.assertEqual(states[0]["reference"], states[1]["reference"])
+            self.assertEqual(states[0]["shadows"], states[1]["shadows"])
+            # V by content: _replay_hash pickles the pending n-step deque, whose bytes can differ after restore.
+            for k, v in official._buffer_arrays(reference.validation).items():
+                np.testing.assert_array_equal(v, official._buffer_arrays(resumed.validation)[k])
+
     def test_constant_returns_log_nan_nmse_and_run_continues(self):
         with tempfile.TemporaryDirectory() as directory, patches(), patch.dict(
                 os.environ, {"WANDB_MODE": "offline", "WANDB_DIR": directory}), patch(
