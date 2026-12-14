@@ -25,6 +25,7 @@ from experiments.exp12.online_exp2 import (
     paired_actor_intervention,
     paired_shadow_update,
     paired_shadow_update_compiled,
+    paired_shadow_update_scan,
 )
 from experiments.exp12.precision import set_matmul_precision
 from experiments.exp12.probe import critic_optimizer, probe_config, summarize
@@ -345,7 +346,14 @@ class OnlineExp2:
     def _shadow_updates(self, trainer, batches, indices, snapshots, *, compiled=False,
                         fixed_actor_hash=None, log_stream=None):
         # The pilot uses pre-update policy states returned by the source SAC scan.
-        for i, sampled_indices in enumerate(indices):
+        opts = (
+            float(trainer.cfg.agent.gamma),
+            int(trainer.cfg.agent.n_step),
+            float(trainer.cfg.agent.target_tau),
+            bool(trainer.cfg.agent.critic_use_cdq),
+        )
+
+        def normalize(i):
             raw = {name: value[i] for name, value in batches.items()}
             normalized = dict(raw)
             if snapshots is None and hasattr(trainer.agent, "_normalize"):
@@ -353,28 +361,9 @@ class OnlineExp2:
                 normalized["next_observation"] = trainer.agent._normalize(
                     raw["next_observation"]
                 )
-            actor = trainer._sac_agent.actor
-            temperature = trainer._sac_agent.temperature
-            if snapshots is not None:
-                actor = actor.replace(
-                    params=jax.tree.map(lambda x: x[i], snapshots["actor"])
-                )
-                temperature = temperature.replace(
-                    params=jax.tree.map(lambda x: x[i], snapshots["temperature"])
-                )
-            update = paired_shadow_update_compiled if compiled else paired_shadow_update
-            self.shadows, result = update(
-                actor,
-                temperature,
-                self.shadows,
-                normalized,
-                self._next_key(),
-                float(trainer.cfg.agent.gamma),
-                int(trainer.cfg.agent.n_step),
-                float(trainer.cfg.agent.target_tau),
-                bool(trainer.cfg.agent.critic_use_cdq),
-            )
-            result = jax.device_get(result)
+            return normalized
+
+        def check_finite(result):
             if not all(
                 np.all(np.isfinite(np.asarray(value)))
                 for value in (
@@ -384,6 +373,8 @@ class OnlineExp2:
                 )
             ):
                 raise ValueError("nonfinite shadow update")
+
+        def record_line(i, sampled_indices, normalized, actor_params, result):
             payload = b"".join(
                 np.asarray(normalized[name]).tobytes() for name in sorted(normalized)
             )
@@ -393,7 +384,7 @@ class OnlineExp2:
                 "raw_env_steps": trainer.raw_env_steps,
                 "reference_update_step": trainer.update_step + i,
                 "reference_actor_snapshot_sha256": fixed_actor_hash if fixed_actor_hash is not None else _sha(
-                    flax.serialization.to_bytes(actor.params)
+                    flax.serialization.to_bytes(actor_params)
                 ),
                 "batch_sha256": _sha(payload),
                 "next_actions_sha256": _sha(
@@ -422,15 +413,71 @@ class OnlineExp2:
                 # Exact sampler state is in reference checkpoints; retain batch identity
                 # without repeating hundreds of indices in every host-side log record.
                 record["indices_sha256"] = _sha(np.asarray(sampled_indices).tobytes())
-                line = json.dumps(record, sort_keys=True, allow_nan=False) + "\n"
-                if log_stream is None:
-                    with (self.root / "shadow_updates.jsonl").open("a") as stream:
-                        stream.write(line)
-                else:
-                    log_stream.write(line)
+                return json.dumps(record, sort_keys=True, allow_nan=False) + "\n"
+            record["indices"] = np.asarray(sampled_indices).tolist()
+            self.rows.append(record)
+            return None
+
+        if (snapshots is not None and not compiled and fixed_actor_hash is None
+                and log_stream is None):
+            # One compiled scan and one host transfer per interaction step (host-bound otherwise).
+            normalized = [normalize(i) for i in range(len(indices))]
+            keys = [self._next_key() for _ in range(len(indices))]
+            self.shadows, result = paired_shadow_update_scan(
+                trainer._sac_agent.actor,
+                trainer._sac_agent.temperature,
+                self.shadows,
+                snapshots["actor"],
+                snapshots["temperature"],
+                {name: np.stack([batch[name] for batch in normalized]) for name in normalized[0]},
+                keys,
+                *opts,
+            )
+            result, actor_params = jax.device_get((result, snapshots["actor"]))
+            check_finite(result)
+            lines = [
+                record_line(
+                    i, sampled_indices, normalized[i],
+                    jax.tree.map(lambda x: x[i], actor_params),
+                    jax.tree.map(lambda x: x[i], result),
+                )
+                for i, sampled_indices in enumerate(indices)
+            ]
+            if self.pilot:
+                with (self.root / "shadow_updates.jsonl").open("a") as stream:
+                    stream.write("".join(lines))
+            return
+
+        for i, sampled_indices in enumerate(indices):
+            normalized = normalize(i)
+            actor = trainer._sac_agent.actor
+            temperature = trainer._sac_agent.temperature
+            if snapshots is not None:
+                actor = actor.replace(
+                    params=jax.tree.map(lambda x: x[i], snapshots["actor"])
+                )
+                temperature = temperature.replace(
+                    params=jax.tree.map(lambda x: x[i], snapshots["temperature"])
+                )
+            update = paired_shadow_update_compiled if compiled else paired_shadow_update
+            self.shadows, result = update(
+                actor,
+                temperature,
+                self.shadows,
+                normalized,
+                self._next_key(),
+                *opts,
+            )
+            result = jax.device_get(result)
+            check_finite(result)
+            line = record_line(i, sampled_indices, normalized, actor.params, result)
+            if line is None:
+                continue
+            if log_stream is None:
+                with (self.root / "shadow_updates.jsonl").open("a") as stream:
+                    stream.write(line)
             else:
-                record["indices"] = np.asarray(sampled_indices).tolist()
-                self.rows.append(record)
+                log_stream.write(line)
 
     def _probe(self, check):
         cfg = probe_config(self.cfg)

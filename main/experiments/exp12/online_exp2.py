@@ -118,6 +118,42 @@ def paired_shadow_update_compiled(actor, temperature, shadows, batch, key, gamma
             "large": Shadow(large_critic, large_target, large.fresh_params, large.updates + 1)}, info
 
 
+@partial(jax.jit, static_argnames=("gamma", "n_step", "target_tau", "critic_use_cdq"))
+def _scanned_paired_steps(actor, temperature, actor_params, temperature_params,
+                          small_critic, small_target, large_critic, large_target,
+                          batches, keys, gamma, n_step, target_tau, critic_use_cdq):
+    def body(carry, xs):
+        small_critic, small_target, large_critic, large_target = carry
+        a_params, t_params, batch, key = xs
+        shadows = {"small": Shadow(small_critic, small_target, None),
+                   "large": Shadow(large_critic, large_target, None)}
+        updated, info = _paired_shadow_update(
+            actor.replace(params=a_params), temperature.replace(params=t_params),
+            shadows, batch, key, gamma, n_step, target_tau, critic_use_cdq)
+        return (updated["small"].critic, updated["small"].target,
+                updated["large"].critic, updated["large"].target), info
+
+    return jax.lax.scan(body, (small_critic, small_target, large_critic, large_target),
+                        (actor_params, temperature_params, batches, keys))
+
+
+def paired_shadow_update_scan(actor, temperature, shadows, actor_params,
+                              temperature_params, batches, keys, gamma, n_step,
+                              target_tau, critic_use_cdq=False):
+    """n paired updates in one compiled scan; inputs carry a leading axis n."""
+    for i in range(len(keys)):
+        _finite_batch({name: value[i] for name, value in batches.items()})
+    batches = {name: jnp.asarray(value) for name, value in batches.items()}
+    small, large = shadows["small"], shadows["large"]
+    (small_critic, small_target, large_critic, large_target), info = _scanned_paired_steps(
+        actor, temperature, actor_params, temperature_params, small.critic, small.target,
+        large.critic, large.target, batches, jnp.stack(keys), gamma, n_step, target_tau,
+        critic_use_cdq)
+    n = len(keys)
+    return {"small": Shadow(small_critic, small_target, small.fresh_params, small.updates + n),
+            "large": Shadow(large_critic, large_target, large.fresh_params, large.updates + n)}, info
+
+
 def paired_actor_intervention(actor, temperature, shadows, observations, key,
                               critic_use_cdq=False):
     """Apply one source SAC actor step to two copies of actor and optimizer state."""
