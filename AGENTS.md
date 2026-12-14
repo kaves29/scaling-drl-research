@@ -29,6 +29,12 @@ merge into main, delete branches, force-push, or rewrite shared history.
   recording its full SHA. If the remote tip is not approved, stop and resolve it.
 - Use a separate task branch (`codex/<task>` or `claude/<task>`) and isolated
   checkout/worktree for each concurrent task. One writer per active branch.
+- Branch limit (owner decision, 2026-12-14): the repository had 89 branches and is
+  being consolidated. Keep at most 30 remote branches now, then reduce the cap to 20.
+  Before creating a branch, count remote branches. At or above the cap, reuse an
+  existing task branch or ask the owner; do not create a new one. Never create a
+  branch for a single report, review or experiment variant. Do not delete branches or
+  archive tags; list retirement candidates for the owner.
 - Never directly edit another agent's active branch. Handoff via GitHub PRs;
   integration changes require independent review and task authorization.
 - Commit and push completed shared changes to the authorized task branch. Report
