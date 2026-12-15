@@ -32,6 +32,8 @@ CONDITIONS = tuple(
     for architecture in ("small", "large")
 )
 MODELS = ("actor", "critic", "_target_critic", "temperature")
+# Branch replay/model pickles are written every Nth metric record; resume replays the gap deterministically.
+BRANCH_SAVE_RECORDS = 4
 
 
 def _seed(*parts):
@@ -571,7 +573,12 @@ def _run_branch(runner, architecture, mode, identity, directory):
                     "churn_buffer",
                 ):
                     setattr(sac, name, [])
-                save()
+                if not learning:
+                    sac._actor = frozen.actor
+                if state["interactions"] % (
+                    int(cfg.online_exp2.diagnostic_save_every) * BRANCH_SAVE_RECORDS
+                ) == 0:
+                    save()
         if not learning:
             sac._actor = frozen.actor
             if (

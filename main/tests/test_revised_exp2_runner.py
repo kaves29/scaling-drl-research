@@ -162,7 +162,9 @@ class RevisedRunnerTest(unittest.TestCase):
                     raise RuntimeError("injected interruption")
             return original(env, action)
 
-        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as control, patches():
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as control, patches(), patch(
+            "experiments.exp12.online_exp2_pilot.BRANCH_SAVE_RECORDS", 1
+        ):
             with patch.object(RepeatAction, "step", fail):
                 with self.assertRaisesRegex(RuntimeError, "injected interruption"):
                     OnlineExp2(revised_cfg(), directory).run()
@@ -186,6 +188,55 @@ class RevisedRunnerTest(unittest.TestCase):
                             a["summary"]["final_replay_hash"],
                             b["summary"]["final_replay_hash"],
                         )
+
+    def test_sparse_branch_saves_keep_records_and_resume_identical(self):
+        """Saves every 2nd record, interrupted after an unsaved record, must match
+        an uninterrupted run that saves at every record."""
+        original = RepeatAction.step
+        seen = {"calls": 0, "interrupted": False}
+
+        def fail(env, action):
+            files = list(
+                Path(directory).glob("diagnostics/raw_00000004/large_frozen.pkl")
+            )
+            if files and not seen["interrupted"]:
+                if pickle.loads(files[0].read_bytes())["interactions"] == 2:
+                    seen["calls"] += 1
+                    # Call 1 is interaction 3 (record unsaved); fail inside interaction 4.
+                    if seen["calls"] == 2:
+                        seen["interrupted"] = True
+                        raise RuntimeError("injected interruption")
+            return original(env, action)
+
+        def runner(root):
+            value = revised_cfg()
+            value.online_exp2.diagnostic_save_every = 1
+            return OnlineExp2(value, root)
+
+        def branch_records(root):
+            out = {}
+            for check in (4, 8):
+                for architecture, mode in CONDITIONS:
+                    relative = f"diagnostics/raw_{check:08d}/{architecture}_{mode}.pkl"
+                    summary = pickle.loads((Path(root) / relative).read_bytes())["summary"]
+                    out[relative] = (
+                        [{k: v for k, v in r.items() if k != "run_id"} for r in summary["records"]],
+                        summary["final_models"],
+                        summary["episodes"],
+                        summary["final_replay_hash"],
+                    )
+            return out
+
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as control, patches():
+            with patch("experiments.exp12.online_exp2_pilot.BRANCH_SAVE_RECORDS", 2):
+                with patch.object(RepeatAction, "step", fail):
+                    with self.assertRaisesRegex(RuntimeError, "injected interruption"):
+                        runner(directory).run()
+                runner(directory).run()
+            with patch("experiments.exp12.online_exp2_pilot.BRANCH_SAVE_RECORDS", 1):
+                runner(control).run()
+            self.assertTrue(seen["interrupted"])
+            self.assertEqual(branch_records(directory), branch_records(control))
 
     def test_approved_profiles_validate_and_reject_old_horizon(self):
         from experiments.exp1 import compose_config
