@@ -1,7 +1,7 @@
 # Official Exp2 speed comparison
 
 Use two clean, local checkouts with unchanged dependencies. BASELINE must point to
-4294a57d2714711b3001d2b7536316cae6fbc464 (local test fix). CANDIDATE must
+bf54da401e37f896352d41ef5a8dc57aeb528d13 (GitHub baseline). CANDIDATE must
 be a descendant on exp2-speed-v2. Neither path includes the main/ suffix.
 The baseline can be a detached checkout. The instrument runs outside the imported
 training code. It neither claims production identities nor submits jobs.
@@ -87,3 +87,8 @@ saturation. GEMMs can be compute-bound, Adam and normalization bandwidth or
 launch-bound, and interaction barriers latency-bound. The supplied 6% hashing
 share bounds a hashing-only improvement to 1/0.94 = 1.064x even with perfect
 overlap and no contention. These figures are analytic, not GPU measurements.
+
+The harness checks every complete update in the common prefix of each worker
+pair, masking only source_sha256. It stops on mismatches, gaps or duplicate
+IDs. A matching prefix cannot certify the unobserved tail or full GPU resume.
+The candidate includes the 4294a57 test-only pin on top of bf54da4.

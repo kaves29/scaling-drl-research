@@ -1,7 +1,8 @@
 """External instrument for clean, separate baseline and candidate checkouts."""
 import argparse
-import statistics
 import json
+import re
+import statistics
 import os
 from pathlib import Path
 import subprocess as sp
@@ -137,6 +138,24 @@ def run(root, out, case, env_name, gpu):
         raise RuntimeError("Missing telemetry or updates; inspect raw files")
 
 
+def compare_records(left, right):
+    """Compare complete common rows. A timed cutoff can leave a partial tail."""
+    source = re.compile(rb'("source_sha256": ")[0-9a-f]{64}"')
+    count = 0
+    with left.open("rb") as a, right.open("rb") as b:
+        for x, y in zip(a, b):
+            if not x.endswith(b"\n") or not y.endswith(b"\n"):
+                break
+            if source.sub(b"", x) != source.sub(b"", y):
+                raise ValueError(f"Scientific record mismatch at row {count} in {right}")
+            if json.loads(x)["reference_update_step"] != count:
+                raise ValueError(f"Gap or duplicate at row {count} in {left}")
+            count += 1
+    if count == 0:
+        raise ValueError("No comparable records")
+    return count
+
+
 def main():
     parser = argparse.ArgumentParser()
     for name in ("baseline", "candidate", "out"):
@@ -147,7 +166,7 @@ def main():
     args = parser.parse_args()
     roots = [args.baseline.resolve(), args.candidate.resolve()]
     base = git(roots[0], "rev-parse", "HEAD")
-    if not base.startswith("4294a57") or git(roots[1], "branch", "--show-current") != "exp2-speed-v2":
+    if base != "bf54da401e37f896352d41ef5a8dc57aeb528d13" or git(roots[1], "branch", "--show-current") != "exp2-speed-v2":
         parser.error("Wrong baseline or candidate branch")
     if git(roots[1], "rev-parse", "HEAD") == base:
         parser.error("Candidate has no changes")
@@ -162,6 +181,9 @@ def main():
         for i in (j % 2, 1 - j % 2):
             run(roots[i], out / (case + ("-candidate" if i else "-baseline")),
                 case, args.environment, str(args.gpu))
+        common = [compare_records(*(out / f"{case}-{rev}" / f"worker{i}" / "shadow_updates.jsonl"
+                                    for rev in ("baseline", "candidate"))) for i in range(len(case))]
+        (out / f"{case}-matching-prefix.json").write_text(json.dumps(common))
 
 
 if __name__ == "__main__":
