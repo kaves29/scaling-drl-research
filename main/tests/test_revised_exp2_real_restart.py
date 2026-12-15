@@ -31,6 +31,8 @@ class RealBranchRestartTest(unittest.TestCase):
                         raise RuntimeError("real DMC interruption")
 
             with patch(
+                "experiments.exp12.online_exp2_pilot.BRANCH_SAVE_RECORDS", 1
+            ), patch(
                 "experiments.online_exp2.validate", return_value=(4, [3, 8], [3, 8])
             ), patch(
                 "experiments.exp12.online_exp2_diagnostic.reference_roles",
