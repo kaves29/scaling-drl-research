@@ -340,7 +340,11 @@ class OfficialExp2(OnlineExp2):
 
     def _save_shadow(self, path):
         super()._save_shadow(path)
-        data = pickle.dumps({"validation": self.validation, "env": env_restore_state(self.validation_env),
+        log = self.root / "shadow_updates.jsonl"
+        with log.open("ab") as stream:
+            os.fsync(stream.fileno())
+            offset = stream.tell()
+        data = pickle.dumps({"shadow_log_bytes": offset, "validation": self.validation, "env": env_restore_state(self.validation_env),
                              "observation": self.validation_obs, "key": np.asarray(self.validation_key),
                              "wandb_ids": self.wandb_ids}, protocol=pickle.HIGHEST_PROTOCOL)
         atomic_write_bytes(path / "official_exp2.pkl", data)
@@ -362,9 +366,39 @@ class OfficialExp2(OnlineExp2):
         self.validation = state["validation"]
         restore_env(self.validation_env, state["env"])
         self.validation_obs = state["observation"]
+        if self.validation_obs is not None:
+            # Restore NumPy's native dtype object so pickle memoization in
+            # the one-step replay fingerprint matches a fresh environment.
+            obs = np.empty(self.validation_obs.shape, dtype=self.validation_obs.dtype.str)
+            np.copyto(obs, self.validation_obs, casting="no")
+            self.validation_obs = obs
         self.validation_key = jnp.asarray(state["key"])
+        if "shadow_log_bytes" in state:
+            self._recover_log(state["shadow_log_bytes"])
         if self.source_mismatch:
             self._record_source_mismatch()
+
+    def _recover_log(self, offset):
+        # The published state owns exactly this prefix. Preserve uncommitted
+        # evidence separately before replaying updates after a crash.
+        import shutil
+        import tempfile
+
+        path = self.root / "shadow_updates.jsonl"
+        if not path.exists() and offset == 0:
+            return
+        with path.open("r+b") as stream:
+            size = stream.seek(0, os.SEEK_END)
+            if size < offset:
+                raise ValueError("shadow log shorter than published checkpoint")
+            if size > offset:
+                stream.seek(offset)
+                with tempfile.NamedTemporaryFile(dir=self.root, prefix="uncommitted-", delete=False) as tail:
+                    shutil.copyfileobj(stream, tail)
+                    tail.flush()
+                    os.fsync(tail.fileno())
+                stream.truncate(offset)
+                os.fsync(stream.fileno())
 
     def _record_source_mismatch(self):
         """Durable record of an allowed resume under another commit; the first entry stays the original source."""
@@ -387,6 +421,9 @@ class OfficialExp2(OnlineExp2):
 
     def run(self):
         try:
+            from experiments.exp12.state import latest_state_dir
+            if latest_state_dir(self.root / "state") is None:
+                self._recover_log(0)
             super().run()
         finally:
             self.validation_env.close()
