@@ -386,7 +386,7 @@ class OnlineExp2:
                 raise ValueError("nonfinite shadow update")
 
         # Snapshot counters before handing newly allocated batch arrays to the writer.
-        interaction, raw, update = trainer.interaction_step, trainer.raw_env_steps, trainer.update_step
+        interaction, raw, first_update = trainer.interaction_step, trainer.raw_env_steps, trainer.update_step
 
         def record_line(i, sampled_indices, normalized, actor_params, result):
             payload = b"".join(
@@ -396,7 +396,7 @@ class OnlineExp2:
                 "type": "update",
                 "interaction_step": interaction,
                 "raw_env_steps": raw,
-                "reference_update_step": update + i,
+                "reference_update_step": first_update + i,
                 "reference_actor_snapshot_sha256": fixed_actor_hash if fixed_actor_hash is not None else _sha(
                     flax.serialization.to_bytes(actor_params)
                 ),
