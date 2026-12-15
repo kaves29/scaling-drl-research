@@ -340,6 +340,10 @@ class OnlineExp2:
     def _before_update(self, trainer, batches, indices):
         self._shadow_updates(trainer, batches, indices, None)
 
+    def _write_records(self, build):
+        with (self.root / "shadow_updates.jsonl").open("a") as stream:
+            stream.write(build())
+
     def _after_update(self, trainer, batches, indices, snapshots):
         self._shadow_updates(trainer, batches, indices, snapshots)
 
@@ -374,15 +378,18 @@ class OnlineExp2:
             ):
                 raise ValueError("nonfinite shadow update")
 
+        # Snapshot counters before handing newly allocated batch arrays to the writer.
+        interaction, raw, update = trainer.interaction_step, trainer.raw_env_steps, trainer.update_step
+
         def record_line(i, sampled_indices, normalized, actor_params, result):
             payload = b"".join(
                 np.asarray(normalized[name]).tobytes() for name in sorted(normalized)
             )
             record = {
                 "type": "update",
-                "interaction_step": trainer.interaction_step,
-                "raw_env_steps": trainer.raw_env_steps,
-                "reference_update_step": trainer.update_step + i,
+                "interaction_step": interaction,
+                "raw_env_steps": raw,
+                "reference_update_step": update + i,
                 "reference_actor_snapshot_sha256": fixed_actor_hash if fixed_actor_hash is not None else _sha(
                     flax.serialization.to_bytes(actor_params)
                 ),
@@ -435,19 +442,24 @@ class OnlineExp2:
             )
             result, actor_params = jax.device_get((result, snapshots["actor"]))
             check_finite(result)
-            lines = [
-                record_line(
-                    i, sampled_indices, normalized[i],
-                    jax.tree.map(lambda x: x[i], actor_params),
-                    jax.tree.map(lambda x: x[i], result),
+            def build():
+                return "".join(
+                    record_line(
+                        i, sampled_indices, normalized[i],
+                        jax.tree.map(lambda x: x[i], actor_params),
+                        jax.tree.map(lambda x: x[i], result),
+                    )
+                    for i, sampled_indices in enumerate(indices)
                 )
-                for i, sampled_indices in enumerate(indices)
-            ]
-            if self.pilot:
-                with (self.root / "shadow_updates.jsonl").open("a") as stream:
-                    stream.write("".join(lines))
-            return
 
+            if self.pilot:
+                self._write_records(build)
+            else:
+                # Non-pilot record_line appends directly to self.rows.
+                for i, item in enumerate(indices):
+                    record_line(i, item, normalized[i], jax.tree.map(lambda x: x[i], actor_params),
+                                jax.tree.map(lambda x: x[i], result))
+            return
         for i, sampled_indices in enumerate(indices):
             normalized = normalize(i)
             actor = trainer._sac_agent.actor

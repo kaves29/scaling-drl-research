@@ -96,6 +96,7 @@ class OfficialExp2(OnlineExp2):
 
     def __init__(self, cfg, root):
         super().__init__(cfg, root)
+        self._writer = self._pending = None
         p = self.cfg.online_exp2
         if p.get("protocol") != PROTOCOL or not self.pilot:
             raise ValueError("official Exp2 requires the exp2-official-v1 profile")
@@ -287,7 +288,19 @@ class OfficialExp2(OnlineExp2):
                         "source_commit": self.source_commit, "config_sha256": self.config_hash})
         self.supplementary_run.log(metrics)
 
+    def _drain(self):
+        if self._pending is not None:
+            self._pending.result()
+            self._pending = None
+
+    def _write_records(self, build):
+        if self._writer is None:
+            return super()._write_records(build)
+        self._drain()  # One outstanding interaction, in update order.
+        self._pending = self._writer.submit(super()._write_records, build)
+
     def _checkpoint(self, trainer):
+        self._drain()
         check = trainer.raw_env_steps
         directory = self.root / "official" / f"raw_{check:08d}"
         directory.mkdir(parents=True, exist_ok=True)
@@ -339,6 +352,7 @@ class OfficialExp2(OnlineExp2):
         super()._checkpoint(trainer)
 
     def _save_shadow(self, path):
+        self._drain()
         super()._save_shadow(path)
         log = self.root / "shadow_updates.jsonl"
         with log.open("ab") as stream:
@@ -424,7 +438,15 @@ class OfficialExp2(OnlineExp2):
             from experiments.exp12.state import latest_state_dir
             if latest_state_dir(self.root / "state") is None:
                 self._recover_log(0)
-            super().run()
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=1) as writer:
+                self._writer = writer
+                try:
+                    super().run()
+                finally:
+                    self._writer = None
+                    self._drain()
         finally:
             self.validation_env.close()
             if self.supplementary_run is not None:

@@ -30,6 +30,7 @@ class Recovery(unittest.TestCase):
                         "before": (run, "_after_update", False),
                         "computed": (driver, "paired_shadow_update_scan", True),
                         "logged": (run, "_after_update", True),
+                        "queued": (run, "_write_records", True),
                         "writing": (run, "_save_shadow", True),
                         "published": (trainer, "commit_state_dir", True),
                     }[stage]
@@ -40,6 +41,10 @@ class Recovery(unittest.TestCase):
                             return original(*args, **kwargs)
                         if when:
                             result = original(*args, **kwargs)
+                            if stage == "logged":
+                                run._drain()
+                            if stage == "queued":
+                                self.assertIsNotNone(run._pending)
                             if stage == "computed":
                                 import jax
                                 jax.block_until_ready(result[1])
@@ -53,7 +58,7 @@ class Recovery(unittest.TestCase):
                 return (root / "shadow_updates.jsonl").read_bytes(), run._state_hashes(run.trainer)
 
             records, state = execute("control")
-            for stage in os.getenv("FAULT_STAGES", "before computed logged writing published").split():
+            for stage in os.getenv("FAULT_STAGES", "before computed logged queued writing published").split():
                 with self.subTest(stage=stage):
                     other, restored = execute(stage, stage)
                     print(stage, "changed", [k for k in state if state[k] != restored[k]],
