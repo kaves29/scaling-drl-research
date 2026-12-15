@@ -202,6 +202,12 @@ def validate(cfg, branch_raw_steps=10000):
     return steps, checks, probes
 
 
+def _prefetch_actor(params):
+    for leaf in jax.tree.leaves(params):
+        if isinstance(leaf, jax.Array):
+            leaf.copy_to_host_async()
+
+
 def _sha(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -345,6 +351,7 @@ class OnlineExp2:
             stream.write(build())
 
     def _after_update(self, trainer, batches, indices, snapshots):
+        _prefetch_actor(snapshots["actor"])
         self._shadow_updates(trainer, batches, indices, snapshots)
 
     def _shadow_updates(self, trainer, batches, indices, snapshots, *, compiled=False,
