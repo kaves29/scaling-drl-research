@@ -1,5 +1,6 @@
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -35,16 +36,29 @@ class Recovery(unittest.TestCase):
                         "published": (trainer, "commit_state_dir", True),
                     }[stage]
                     original = getattr(target, method)
+                    release = threading.Event()
 
                     def fail(*args, **kwargs):
                         if run.trainer.raw_env_steps <= 4:
                             return original(*args, **kwargs)
+                        if stage == "queued":
+                            build, = args
+
+                            def blocked():
+                                if not release.wait(10):
+                                    raise TimeoutError("writer never released")
+                                return build()
+
+                            original(blocked)
+                            try:
+                                self.assertFalse(run._pending.done())
+                                raise Interrupted(stage)
+                            finally:
+                                release.set()
                         if when:
                             result = original(*args, **kwargs)
                             if stage == "logged":
                                 run._drain()
-                            if stage == "queued":
-                                self.assertIsNotNone(run._pending)
                             if stage == "computed":
                                 import jax
                                 jax.block_until_ready(result[1])
