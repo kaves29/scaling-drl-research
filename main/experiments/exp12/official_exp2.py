@@ -27,6 +27,7 @@ from experiments.exp12.online_exp2 import gradient_cosine, paired_actor_interven
 from experiments.exp12.online_exp2_pilot import _branch_env, _hash, _reference_state, _replay_hash, _seed
 from experiments.exp12.trainer import Exp12Trainer
 from experiments.online_exp2 import OnlineExp2
+from scale_rl.agents.sac.sac_agent import _sample_sac_actions
 from scale_rl.buffers import create_buffer
 from utils.atomic_io import atomic_write_bytes, atomic_write_text
 
@@ -140,9 +141,9 @@ class OfficialExp2(OnlineExp2):
                 self.validation_obs, _ = env.reset()
             obs = self.validation_obs
             if trainer.buffer.can_sample():
-                self.validation_key, key = jax.random.split(self.validation_key)
-                action = np.asarray(trainer._sac_agent.actor(
-                    observations=jnp.asarray(self._normalize(obs)), temperature=1.0).sample(seed=key))
+                self.validation_key, action = _sample_sac_actions(
+                    self.validation_key, trainer._sac_agent.actor, jnp.asarray(self._normalize(obs)), 1.0)
+                action = np.asarray(action)
             else:
                 action = env.action_space.sample()
             next_obs, reward, term, trunc, info = env.step(action)

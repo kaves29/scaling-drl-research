@@ -10,6 +10,7 @@ import numpy as np
 
 from experiments.exp12.heldout_returns import discounted_episode_returns
 from experiments.exp12.online_exp2_pilot import _branch_env, _seed
+from scale_rl.agents.sac.sac_agent import _sample_sac_actions
 from scale_rl.envs.wrappers.repeat_action import executed_raw_steps, limit_raw_steps
 from utils.atomic_io import atomic_write_bytes
 
@@ -38,9 +39,9 @@ def collect_reference_test(cfg, trainer, parent, path, raw_steps=5000, protocol=
         while elapsed < raw_steps:
             limit_raw_steps(env, raw_steps - elapsed)
             normalized = trainer.agent._normalize(obs) if hasattr(trainer.agent, '_normalize') else obs
-            key, action_key = jax.random.split(key)
-            action = np.asarray(trainer._sac_agent.actor(
-                observations=jnp.asarray(normalized), temperature=1.0).sample(seed=action_key))
+            # Compiled form of split + actor(temperature=1).sample(seed=subkey); same RNG stream.
+            key, action = _sample_sac_actions(key, trainer._sac_agent.actor, jnp.asarray(normalized), 1.0)
+            action = np.asarray(action)
             next_obs, reward, term, trunc, info = env.step(action)
             raw = executed_raw_steps(env)
             if raw < 1 or elapsed + raw > raw_steps:
