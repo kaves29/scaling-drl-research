@@ -484,18 +484,26 @@ def use_offline_wandb_if_unavailable():
         os.environ.setdefault("WANDB_MODE", "offline")
 
 
+def configure_runtime():
+    from experiments.exp12.precision import set_matmul_precision, configure_compilation_cache
+
+    set_matmul_precision()
+    # Only use an explicitly selected trusted cache, isolated by GPU model.
+    if os.environ.get("EXP12_JAX_CACHE_ROOT"):
+        configure_compilation_cache()
+
+
 def main():
     parser = argparse.ArgumentParser(__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--identity", type=json.loads, required=True)
     args = parser.parse_args()
     from experiments.exp12.official_exp2_queue import identities
-    from experiments.exp12.precision import set_matmul_precision
 
     if args.identity not in identities():
         raise ValueError("identity outside the official Exp2 run list")
     use_offline_wandb_if_unavailable()
-    set_matmul_precision()
+    configure_runtime()
     root = args.output.resolve()
     bind_output(root, args.identity)
     OfficialExp2(compose_official_config(args.identity), str(root)).run()

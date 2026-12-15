@@ -25,6 +25,8 @@ class Trajectory(unittest.TestCase):
             cfg.online_exp2.training_interactions = 1000
             cfg.logging_per_interaction_step = cfg.evaluation_per_interaction_step = 2000
             root = Path(tmp) / "run"
+            if hasattr(official, "configure_runtime"):
+                official.configure_runtime()
             run = official.OfficialExp2(cfg, str(root))
             from experiments import online_exp2 as driver
             import numpy as np
