@@ -26,7 +26,19 @@ class Trajectory(unittest.TestCase):
             cfg.logging_per_interaction_step = cfg.evaluation_per_interaction_step = 2000
             root = Path(tmp) / "run"
             run = official.OfficialExp2(cfg, str(root))
-            run.run()
+            from experiments import online_exp2 as driver
+            import numpy as np
+            scan = driver.paired_shadow_update_scan
+
+            def verify(*args, **kwargs):
+                device = kwargs.get("device_batch")
+                if device is not None:
+                    for name, host in args[5].items():
+                        self.assertEqual(host.tobytes(), np.asarray(device[name]).tobytes())
+                return scan(*args, **kwargs)
+
+            with patch.object(driver, "paired_shadow_update_scan", verify):
+                run.run()
             rows = (root / "shadow_updates.jsonl").read_bytes()
             ids = [json.loads(line)["reference_update_step"] for line in rows.splitlines()]
             self.assertEqual(len(ids), 2000)

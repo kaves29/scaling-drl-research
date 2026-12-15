@@ -556,7 +556,8 @@ class SACAgent(BaseAgent):
 
         snapshots = None
         if return_policy_snapshots:
-            snapshots = {"actor": update_info.pop("_actor_snapshot_params"),
+            snapshots = {"device_batch": batches,
+                         "actor": update_info.pop("_actor_snapshot_params"),
                          "temperature": update_info.pop("_temperature_snapshot_params")}
 
         self.actor_entropy_buffer.append(update_info["train/entropy"])

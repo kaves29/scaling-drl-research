@@ -443,9 +443,10 @@ class OnlineExp2:
                 self.shadows,
                 snapshots["actor"],
                 snapshots["temperature"],
-                {name: np.stack([batch[name] for batch in normalized]) for name in normalized[0]},
+                batches,
                 keys,
                 *opts,
+                device_batch=snapshots.get("device_batch"),
             )
             result, actor_params = jax.device_get((result, snapshots["actor"]))
             check_finite(result)

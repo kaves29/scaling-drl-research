@@ -139,11 +139,15 @@ def _scanned_paired_steps(actor, temperature, actor_params, temperature_params,
 
 def paired_shadow_update_scan(actor, temperature, shadows, actor_params,
                               temperature_params, batches, keys, gamma, n_step,
-                              target_tau, critic_use_cdq=False):
+                              target_tau, critic_use_cdq=False, *, device_batch=None):
     """n paired updates in one compiled scan; inputs carry a leading axis n."""
     for i in range(len(keys)):
         _finite_batch({name: value[i] for name, value in batches.items()})
-    batches = {name: jnp.asarray(value) for name, value in batches.items()}
+    # The reference consumes exactly these normalized slices. Keep validation
+    # on the host and reuse its device buffers without a second conversion.
+    batches = device_batch if device_batch is not None else {
+        name: jnp.asarray(value) for name, value in batches.items()
+    }
     small, large = shadows["small"], shadows["large"]
     (small_critic, small_target, large_critic, large_target), info = _scanned_paired_steps(
         actor, temperature, actor_params, temperature_params, small.critic, small.target,
