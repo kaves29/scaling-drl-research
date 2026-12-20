@@ -1,0 +1,16 @@
+# Strategic merge patch for an unsubmitted unified Job template.
+# The code contract continues to spawn exactly two parent workers per GPU.
+spec:
+  template:
+    spec:
+      nodeSelector:
+        nvidia.com/gpu.product: NVIDIA-L40
+      containers:
+        - name: pilot
+          resources:
+            requests: &pilot_resources
+              cpu: "4"
+              memory: 64Gi
+              ephemeral-storage: 20Gi
+              nvidia.com/gpu: 1
+            limits: *pilot_resources
