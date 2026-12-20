@@ -190,7 +190,7 @@ def _group_list():
 
 
 def run_parent(reference, binding, output, *, wandb_entity,
-               checkpoint_requested=lambda: False, horizon=RAW_STEPS, save_every=100):
+               checkpoint_requested=lambda: False, horizon=RAW_STEPS, save_every=None):
     """Return True after all groups finish, False on a checkpointed interruption.
 
     The saved held-out archive supplies diagnostic measurements only. All training replay
@@ -201,6 +201,10 @@ def run_parent(reference, binding, output, *, wandb_entity,
     required = ("source_commit", "parent", "checkpoint_sha256", "heldout_sha256")
     if any(not binding.get(key) for key in required) or binding["heldout_sha256"] != reference.heldout_sha:
         raise ValueError("missing or incompatible Pilot 2 parent binding")
+    if save_every is None:
+        # Stop requests and group completion still flush synchronously. Only
+        # intermediate unified snapshots change, never the raw record cadence.
+        save_every = 1000 if binding.get("protocol") == "exp3-pilot2-unified-v1" else 100
     if not 0 < horizon <= RAW_STEPS or save_every < 1:
         raise ValueError("invalid Pilot 2 horizon or checkpoint cadence")
     if binding["parent"] != reference.parent:

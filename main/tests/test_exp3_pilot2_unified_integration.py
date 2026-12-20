@@ -56,8 +56,10 @@ def rows(root):
 
 
 def test_two_checkpoints_restart_matches_uninterrupted(tmp_path):
+    cadence = 1
+
     def short(*args, **kwargs):
-        return run_parent(*args, **kwargs, horizon=6, save_every=1)
+        return run_parent(*args, **kwargs, horizon=6, save_every=cadence)
 
     with patch("experiments.exp12.trainer.create_envs", tiny_envs), patch(
             "experiments.online_exp2.create_eval_env", tiny_eval_env), patch(
@@ -80,6 +82,9 @@ def test_two_checkpoints_restart_matches_uninterrupted(tmp_path):
                 wandb.finish()
         ok, full = execute("full")
         assert ok
+        # Exercise the unified default on the interrupted copy, retaining a
+        # per-interaction save control for an exact comparison of every row.
+        cadence = None
         ok, _ = execute("resumed", interrupt=True)
         assert not ok
         ok, resumed = execute("resumed")
