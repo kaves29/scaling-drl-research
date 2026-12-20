@@ -77,3 +77,26 @@ def staged_kl(original, proposal, observations):
             return float(distance(params, observations, old)[0])
 
     return evaluate
+
+
+@lru_cache(maxsize=16)
+def _temperature_program(tree, specs, target):
+    from scale_rl.agents.sac.sac_update import update_temperature
+
+    model, entropy = tree.unflatten([jax.ShapeDtypeStruct(*s) for s in specs])
+
+    def step(model, entropy):
+        return update_temperature(model, entropy, target)
+
+    graph, shape = jax.make_jaxpr(step, return_shape=True)(model, entropy)
+    return _schedule(graph), jax.tree.structure(shape)
+
+
+def staged_temperature(model, entropy, target):
+    # A fused Adam update changes low bits. Keep the same operation boundaries
+    # and retain the source counter type across both fresh and restored runs.
+    inputs = model.replace(update_step=jnp.asarray(model.update_step)), entropy
+    leaves, tree = jax.tree.flatten(inputs)
+    call, output = _temperature_program(tree, tuple((v.shape, v.dtype) for v in leaves), target)
+    result, info = output.unflatten(call(*inputs))
+    return result.replace(update_step=model.update_step + 1), info

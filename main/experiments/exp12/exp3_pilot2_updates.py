@@ -4,9 +4,9 @@ from functools import partial
 import jax
 
 from experiments.exp12.exp3_pilot2_actor import capped_update, matched_update
-from experiments.exp12.exp3_pilot2_kl import staged_kl as kl_evaluator
+from experiments.exp12.exp3_pilot2_kl import staged_kl as kl_evaluator, staged_temperature as update_temperature
 from scale_rl.agents.sac.sac_update import (
-    update_actor, update_critic, update_target_network, update_temperature,
+    update_actor, update_critic, update_target_network,
 )
 
 
