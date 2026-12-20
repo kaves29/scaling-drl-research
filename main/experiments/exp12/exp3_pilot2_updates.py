@@ -91,7 +91,7 @@ def _diagnostic_gradient(actor, critic, temperature, observations, key, cdq):
 
 
 def gradient_diagnostics(actor, temperature, saved_critics, observations, key, cdq,
-                         *, own_critic=None, own_size=None):
+                         *, own_critic=None, own_size=None, checkpoint_cache=None):
     """Compare saved critic gradients at the same actor, observations and actions."""
     import numpy as np
     from jax.flatten_util import ravel_pytree
@@ -114,8 +114,14 @@ def gradient_diagnostics(actor, temperature, saved_critics, observations, key, c
                     sign_agreement=float(np.mean(np.sign(left[active]) == np.sign(right[active])))
                     if active.any() else None)
 
-    saved = {name: vector(saved_critics[name]) for name in ("small", "large")}
-    records = {"saved_small_vs_large": compare(saved["small"], saved["large"])}
+    # Only the learning critic varies within this parent checkpoint.
+    if checkpoint_cache is None:
+        checkpoint_cache = {}
+    if cdq not in checkpoint_cache:
+        saved = {name: vector(saved_critics[name]) for name in ("small", "large")}
+        checkpoint_cache[cdq] = saved, compare(saved["small"], saved["large"])
+    saved, comparison = checkpoint_cache[cdq]
+    records = {"saved_small_vs_large": comparison.copy()}
     if own_critic is not None:
         records["saved_vs_learning"] = compare(saved[own_size], vector(own_critic))
     return records

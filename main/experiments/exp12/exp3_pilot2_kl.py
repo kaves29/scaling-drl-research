@@ -63,16 +63,27 @@ def _program(model, tree, shapes):
     return _schedule(old), _schedule(test)
 
 
+# Separate dispatches preserve subtraction, multiplication and addition rounding.
+_delta = jax.jit(lambda a, b: jax.tree.map(jnp.subtract, b, a))
+_scale = jax.jit(lambda f, d: jax.tree.map(lambda v: f * v, d))
+_add = jax.jit(lambda a, d: jax.tree.map(jnp.add, a, d))
+
+
 def staged_kl(original, proposal, observations):
     leaves, tree = jax.tree.flatten((original.params, observations))
     with jax.default_matmul_precision("highest"):
         forward, distance = _program(original.network_def, tree, tuple((v.shape, v.dtype) for v in leaves))
         old = forward(original.params, observations)
 
+    delta = None
+
     def evaluate(fraction):
-        params = proposal.params if fraction == 1.0 else jax.tree.map(
-            lambda before, after: before + fraction * (after - before),
-            original.params, proposal.params)
+        nonlocal delta
+        params = proposal.params
+        if fraction != 1.0:
+            if delta is None:
+                delta = _delta(original.params, proposal.params)
+            params = _add(original.params, _scale(fraction, delta))
         with jax.default_matmul_precision("highest"):
             return float(distance(params, observations, old)[0])
 

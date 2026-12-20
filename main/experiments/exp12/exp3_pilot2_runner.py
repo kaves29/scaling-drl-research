@@ -230,6 +230,7 @@ def run_parent(reference, binding, output, *, wandb_entity,
     trainer = reference.trainer
     seed = _seed("exp3-pilot2", json.dumps(binding["parent"], sort_keys=True))
     saved = {s: reference.shadows[s].critic for s in ("small", "large")}
+    gradient_cache = {}
     for group in _group_list():
         pilot, _, mode, rule = group[0]
         names = ["-".join(map(str, branch)) for branch in group]
@@ -286,6 +287,7 @@ def run_parent(reference, binding, output, *, wandb_entity,
                         row["gradients"] = gradient_diagnostics(
                             trainer._sac_agent.actor, trainer._sac_agent.temperature, saved,
                             diagnostic_observations, diagnostic_key, branch.sac._cfg.critic_use_cdq,
+                            checkpoint_cache=gradient_cache,
                             own_critic=branch.sac.critic if mode == "learning" else None, own_size=spec[1])
                     rows.append(row)
                 done = all(b.raw == horizon for b in branches)
