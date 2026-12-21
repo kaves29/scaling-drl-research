@@ -53,3 +53,16 @@ def test_temperature_state_and_metrics():
         for x, y in zip(jax.tree.leaves((a, left)), jax.tree.leaves((b, right))):
             assert np.asarray(x).dtype == np.asarray(y).dtype
             assert np.asarray(x).tobytes() == np.asarray(y).tobytes()
+
+
+def test_first_in_tolerance_is_not_the_final_kl():
+    from experiments.exp12.exp3_pilot2_controls import cap_step
+
+    def evaluate(fraction):
+        return 0.0117 * fraction ** 2
+
+    early = cap_step(evaluate, 0.003, refinements=1)
+    final = cap_step(evaluate, 0.003)
+    assert early == (0.5, 0.002925)
+    assert final[0] == 2074 / 4096
+    assert early[1] < final[1] <= 0.003

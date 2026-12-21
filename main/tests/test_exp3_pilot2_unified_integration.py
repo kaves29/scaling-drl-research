@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 import wandb
 
 from experiments.online_exp2 import OnlineExp2
@@ -55,7 +56,8 @@ def rows(root):
     return result
 
 
-def test_two_checkpoints_restart_matches_uninterrupted(tmp_path, monkeypatch):
+@pytest.mark.parametrize("prefix", ["0", "1"])
+def test_two_checkpoints_restart_matches_uninterrupted(tmp_path, monkeypatch, prefix):
     cadence = 1
 
     def short(*args, **kwargs):
@@ -85,7 +87,7 @@ def test_two_checkpoints_restart_matches_uninterrupted(tmp_path, monkeypatch):
         assert ok
         # Exercise the unified default on the interrupted copy, retaining a
         # per-interaction save control for an exact comparison of every row.
-        monkeypatch.setenv("PILOT2_SHARED_PREFIX", "1")
+        monkeypatch.setenv("PILOT2_SHARED_PREFIX", prefix)
         cadence = None
         ok, _ = execute("resumed", interrupt=True)
         assert not ok

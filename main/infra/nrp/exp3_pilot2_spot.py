@@ -52,7 +52,12 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--seed", type=int, choices=(1, 2), default=1)
     parser.add_argument("--compare", type=Path)
+    parser.add_argument("--round1", action="store_true", help="use ff0823e5 as control")
+    parser.add_argument("--shared-prefix", action="store_true")
     args = parser.parse_args()
+    if args.shared_prefix and not args.compare:
+        parser.error("prefix reuse is candidate-only")
+    os.environ["PILOT2_SHARED_PREFIX"] = "1" if args.shared_prefix else "0"
     os.environ["WANDB_MODE"] = "disabled"
     sys.path.insert(0, str(Path.cwd()))
     import jax
@@ -71,6 +76,8 @@ def main():
     commit = clean_source_commit()
     verify_source_compatibility(Path.cwd().parent, WRITER_COMMIT, commit)
     baseline = "dff6d89b1a658c16940e5b624fbd09029176c3c1"
+    if args.round1:
+        baseline = "ff0823e5da300f162f0e86bcdd4a67e51e758437"
     if not args.compare and commit != baseline:
         parser.error("collect the pinned baseline first")
     if len(jax.devices()) != 1 or jax.devices()[0].platform != "gpu":
@@ -91,7 +98,8 @@ def main():
         parser.error("candidate must differ from the baseline")
     if args.compare:
         before = json.loads(args.compare.read_text())
-        if before["commit"] != baseline or before["binding"] != binding:
+        if (before["commit"] != baseline or before["binding"] != binding
+                or before.get("shared_prefix", False)):
             parser.error("incompatible comparison baseline")
     root = args.out.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -118,6 +126,7 @@ def main():
             raise ValueError("expected exactly one committed checkpoint")
         receipt = dict(
             commit=commit,
+            shared_prefix=args.shared_prefix,
             binding=binding,
             seconds=elapsed,
             records=scientific_records(root),
