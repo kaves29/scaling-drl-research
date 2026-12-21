@@ -66,3 +66,17 @@ def test_first_in_tolerance_is_not_the_final_kl():
     assert early == (0.5, 0.002925)
     assert final[0] == 2074 / 4096
     assert early[1] < final[1] <= 0.003
+
+
+def test_spot_diagnostics_observe_without_retry():
+    from experiments.exp12 import exp3_pilot2_controls as controls
+    from infra.nrp.exp3_pilot2_spot import diagnostics
+
+    original = controls._kl
+    calls = []
+    with diagnostics() as stats:
+        with pytest.raises(ValueError, match="invalid policy KL"):
+            controls.cap_step(lambda x: calls.append(x) or (0.1 if x else -1e-9), 0.01)
+    assert controls._kl is original
+    assert calls == [1.0, 0.0]
+    assert stats["invalid_by_fraction"] == {"0.0": 1}

@@ -1,6 +1,9 @@
 """Isolated first-checkpoint comparison. Run outside the production worker pool."""
 
 import argparse
+from collections import Counter
+from contextlib import ExitStack, contextmanager
+from unittest.mock import patch
 import hashlib
 import json
 import os
@@ -43,6 +46,61 @@ def scientific_records(root):
     return results
 
 
+@contextmanager
+def diagnostics():
+    """Inclusive host wall times. Capture the original failing KL without retry."""
+    from experiments.exp12 import exp3_pilot2_controls as controls
+    from experiments.exp12 import exp3_pilot2_runner as runner
+    from experiments.exp12 import exp3_pilot2_unified as unified
+
+    counts, seconds, failures = Counter(), Counter(), Counter()
+    first = {}
+    original = controls._kl
+
+    def checked(evaluate, fraction):
+        def observed(value):
+            result = evaluate(value)
+            if not (0 <= result < float("inf")):
+                failures[str(value)] += 1
+                first.setdefault(str(value), str(result))
+            return result
+
+        return original(observed, fraction)
+
+    def timed(name, call):
+        def run(*args, **kwargs):
+            start = time.monotonic()
+            result = call(*args, **kwargs)
+            duration = time.monotonic() - start
+            counts[name] += 1
+            seconds[name] += duration
+            if counts[name] == 1:
+                seconds[name + "_first"] = duration
+            return result
+
+        return run
+
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(controls, "_kl", checked))
+        for obj, name in [
+            (unified, "shadow_step"),
+            (unified, "evaluate_checkpoint"),
+            (runner.Branch, "collect"),
+            (runner, "update_group"),
+            (runner.BranchJournal, "save"),
+            (runner, "gradient_diagnostics"),
+        ]:
+            stack.enter_context(
+                patch.object(obj, name, timed(name, getattr(obj, name)))
+            )
+        yield dict(
+            calls=counts,
+            inclusive_seconds=seconds,
+            invalid_by_fraction=failures,
+            first_invalid_value=first,
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
@@ -52,7 +110,13 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--seed", type=int, choices=(1, 2), default=1)
     parser.add_argument("--compare", type=Path)
-    parser.add_argument("--round1", action="store_true", help="use ff0823e5 as control")
+    control = parser.add_mutually_exclusive_group()
+    control.add_argument(
+        "--round2", action="store_true", help="use d1c7fd76 as control"
+    )
+    control.add_argument(
+        "--round1", action="store_true", help="use ff0823e5 as control"
+    )
     parser.add_argument("--shared-prefix", action="store_true")
     args = parser.parse_args()
     if args.shared_prefix and not args.compare:
@@ -78,6 +142,8 @@ def main():
     baseline = "dff6d89b1a658c16940e5b624fbd09029176c3c1"
     if args.round1:
         baseline = "ff0823e5da300f162f0e86bcdd4a67e51e758437"
+    if args.round2:
+        baseline = "d1c7fd76ff82ce4580ace896f0680eec89569b7e"
     if not args.compare and commit != baseline:
         parser.error("collect the pinned baseline first")
     if len(jax.devices()) != 1 or jax.devices()[0].platform != "gpu":
@@ -98,8 +164,11 @@ def main():
         parser.error("candidate must differ from the baseline")
     if args.compare:
         before = json.loads(args.compare.read_text())
-        if (before["commit"] != baseline or before["binding"] != binding
-                or before.get("shared_prefix", False)):
+        if (
+            before["commit"] != baseline
+            or before["binding"] != binding
+            or before.get("shared_prefix", False)
+        ):
             parser.error("incompatible comparison baseline")
     root = args.out.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -118,9 +187,11 @@ def main():
         def stop():
             return bool(ref.trainer.extra_state.get(unified.COMPLETED))
 
-        finished = unified.run_longitudinal(
-            ref, root, source_commit=commit, stop=stop, wandb_entity=None
-        )
+        setup = time.monotonic() - start
+        with diagnostics() as stats:
+            finished = unified.run_longitudinal(
+                ref, root, source_commit=commit, stop=stop, wandb_entity=None
+            )
         elapsed = time.monotonic() - start
         if finished or ref.trainer.extra_state[unified.COMPLETED] != [ref.checks[0]]:
             raise ValueError("expected exactly one committed checkpoint")
@@ -128,6 +199,8 @@ def main():
             commit=commit,
             shared_prefix=args.shared_prefix,
             binding=binding,
+            setup_seconds=setup,
+            diagnostics=stats,
             seconds=elapsed,
             records=scientific_records(root),
             training=unified.training_fingerprint(ref),
@@ -140,6 +213,8 @@ def main():
             before[k] != result[k] for k in ("records", "training", "heldout")
         ):
             raise ValueError("record or training fingerprint mismatch")
+        if stats["invalid_by_fraction"]:
+            print("WARNING: invalid KL, review receipt before scientific use")
         print(path, elapsed, "matched" if args.compare else "baseline")
     finally:
         ref.trainer.close()
