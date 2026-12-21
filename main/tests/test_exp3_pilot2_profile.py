@@ -46,9 +46,10 @@ def test_memory_and_cpu_budget_includes_resident_parent():
     assert layout(32000, 18, 4)[:2] == (3, 1)
     assert layout(24000, 12, 4)[:2] == (2, 1)
     assert layout(46000, 24, 4, 4)[:2] == (1, 4)
-    assert layout(32000, 18, 3, 4)[:2] == (1, 2)
+    assert layout(32000, 18, 3, 4)[:2] == (1, 3)
+    assert layout(24000, 12, 2, 4)[:2] == (1, 2)
     with pytest.raises(ValueError):
-        layout(24000, 12, 2, 4)
+        layout(18000, 12, 2, 4)
 
 
 def test_group_health_survives_restart(tmp_path, monkeypatch):

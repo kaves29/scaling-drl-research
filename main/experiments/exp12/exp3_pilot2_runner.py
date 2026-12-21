@@ -1,4 +1,5 @@
 """Run isolated Pilot 2 branches from an already verified and restored parent."""
+import fcntl
 import hashlib
 import io
 import json
@@ -194,6 +195,13 @@ def _control_observations(branches, path, normalize):
         return first.shape == other.shape and first.dtype == other.dtype and first.tobytes() == other.tobytes()
     if any(not identical(branch.calibration) for branch in branches[1:]):
         raise ValueError("paired pre-update branch calibration observations differ")
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        _check_calibration(path, first, identical)
+    return jnp.asarray(normalize(first) if normalize else first), hashlib.sha256(first.tobytes()).hexdigest()
+
+
+def _check_calibration(path, first, identical):
     if path.exists():
         if not identical(np.load(path, allow_pickle=False)):
             raise ValueError("branch pre-update calibration differs from the parent group")
@@ -201,7 +209,6 @@ def _control_observations(branches, path, normalize):
         out = io.BytesIO()
         np.save(out, first, allow_pickle=False)
         atomic_write_bytes(path, out.getvalue())
-    return jnp.asarray(normalize(first) if normalize else first), hashlib.sha256(first.tobytes()).hexdigest()
 
 
 def _group_list():
@@ -212,7 +219,7 @@ def _group_list():
 
 
 def run_parent(reference, binding, output, *, wandb_entity,
-               checkpoint_requested=lambda: False, horizon=RAW_STEPS, save_every=None):
+               checkpoint_requested=lambda: False, horizon=RAW_STEPS, save_every=None, groups=None):
     """Return True after all groups finish, False on a checkpointed interruption.
 
     The saved held-out archive supplies diagnostic measurements only. All training replay
@@ -254,7 +261,7 @@ def run_parent(reference, binding, output, *, wandb_entity,
     saved = {s: reference.shadows[s].critic for s in ("small", "large")}
     prefix = [] if os.getenv("PILOT2_SHARED_PREFIX") == "1" else None
     gradient_cache = {}
-    for group in _group_list():
+    for group in (_group_list() if groups is None else groups):
         pilot, _, mode, rule = group[0]
         names = ["-".join(map(str, branch)) for branch in group]
         journal = BranchJournal(Path(output) / "__".join(names), dict(binding, branches=group))

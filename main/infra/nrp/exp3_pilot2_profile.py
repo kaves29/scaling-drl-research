@@ -4,6 +4,7 @@ import collections
 import contextlib
 import hashlib
 import json
+import os
 import sys
 import tempfile
 import time
@@ -115,6 +116,18 @@ def kl(original, proposal, obs, cache=None):
 original_eval = t.kl_evaluator
 
 
+def _fixture_child(snapshot, binding, output, groups, stop, parent_pid, options):
+    from experiments.exp12.exp3_pilot2_parallel import _child
+
+    horizon = options["horizon"]
+    with (
+        patch("experiments.exp12.exp3_pilot2_unified_contract.CHECKPOINT_COUNT", 2),
+        patch.object(r, "FROZEN_GRADIENT_INTERVAL", 6),
+        patch.object(r, "RETURN_MARKERS", (horizon // 2, horizon)),
+    ):
+        _child(snapshot, binding, output, groups, stop, parent_pid, options)
+
+
 def run(horizon, name, warmup=1):
     with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as ctx:
         root = Path(tmp)
@@ -150,12 +163,27 @@ def run(horizon, name, warmup=1):
         def short(*args, **kwargs):
             return f.run_parent(*args, **kwargs, horizon=horizon, save_every=10)
 
-        ctx.enter_context(patch.object(r, "run_parent", short))
+        if int(os.environ.get("PILOT2_PROCESSES", 1)) > 1:
+            from experiments.exp12 import exp3_pilot2_parallel as parallel
+
+            original = parallel.run_parallel
+
+            def short_parallel(*args, **kwargs):
+                return original(*args, **kwargs, horizon=horizon, save_every=10)
+
+            ctx.enter_context(patch.object(parallel, "_child", _fixture_child))
+            ctx.enter_context(patch.object(parallel, "run_parallel", short_parallel))
+        else:
+            ctx.enter_context(patch.object(r, "run_parent", short))
         ref = fixture(root / "reference", name)
         ref.cfg.buffer.min_length = warmup
         if warmup > 1:
             sac = type(ref.trainer._sac_agent)
-            ctx.enter_context(patch.object(sac, "sample_actions", measure("policy", sac.sample_actions)))
+            ctx.enter_context(
+                patch.object(
+                    sac, "sample_actions", measure("policy", sac.sample_actions)
+                )
+            )
         try:
             start = clock()
             success = u.run_longitudinal(
@@ -216,7 +244,8 @@ if __name__ == "__main__":
     if jax.default_backend() != "cpu" or not sys.argv[1:]:
         sys.exit("Set JAX_PLATFORMS=cpu and supply one or more environment names")
     extended = sys.argv[1] == "--warmup"
-    for name in sys.argv[2 if extended else 1:]:
+    sustained = sys.argv[1] == "--sustained"
+    for name in sys.argv[2 if extended or sustained else 1 :]:
         totals.clear()
         calls.clear()
-        run(32 if extended else 8, name, 14 if extended else 1)
+        run(256 if sustained else 32 if extended else 8, name, 14 if extended else 1)

@@ -78,8 +78,14 @@ def evaluate_checkpoint(reference, state, output, source_commit, stop, wandb_ent
     before = training_fingerprint(reference)
     np_rng, py_rng = np.random.get_state(), random.getstate()
     try:
-        done = run_parent(reference, binding, output, wandb_entity=wandb_entity,
-                          checkpoint_requested=stop)
+        processes = int(os.getenv("PILOT2_PROCESSES", "1"))
+        if processes > 1:
+            from .exp3_pilot2_parallel import run_parallel
+            done = run_parallel(reference, binding, output, processes=processes,
+                                wandb_entity=wandb_entity, checkpoint_requested=stop)
+        else:
+            done = run_parent(reference, binding, output, wandb_entity=wandb_entity,
+                              checkpoint_requested=stop)
     finally:
         np.random.set_state(np_rng)
         random.setstate(py_rng)
@@ -185,6 +191,9 @@ def run_parent_row(row, output, binding, stop, wandb_entity):
     if parent != row["parent"]:
         raise ValueError("Exp1 parent manifest changed after admission")
     set_matmul_precision()
+    if os.environ.get("EXP12_JAX_CACHE_ROOT"):
+        from .precision import configure_compilation_cache
+        configure_compilation_cache()
     reference = HeldoutReplayPilot(compose_replay_config(row["identity"]),
                                    str((output / "reference").resolve()),
                                    Path(row["manifest"]), row["identity"],
