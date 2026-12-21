@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import os
 import random
 from contextlib import contextmanager, ExitStack
 from pathlib import Path
@@ -48,6 +49,7 @@ def heldout_diagnostic_batch(reference, checkpoint_updates=CHECKPOINT_UPDATES):
 class Branch:
     def __init__(self, ref, size, seed, horizon, previous):
         self.agent, self.sac = _clone_agent(ref.trainer, ref.shadows[size])
+        self.prefix = None
         self.seed = seed
         self.numpy_rng = np.random.RandomState(seed).get_state()
         self.python_rng = random.Random(seed).getstate()
@@ -117,13 +119,33 @@ class Branch:
                     jax_rng=np.asarray(self.sac._rng), obs_rms=getattr(self.agent, "obs_rms", None),
                     env=env_restore_state(self.env))
 
+    def _sample(self, before):
+        # Fresh clones start with the same actor, key and normalizer. Stop
+        # sharing permanently at the first different input or optimizer tick.
+        tape = self.prefix
+        if self.ticks:
+            self.prefix = tape = None
+        if tape is not None and self.interactions < len(tape):
+            observation, action, key = tape[self.interactions]
+            if (before.shape == observation.shape and before.dtype == observation.dtype
+                    and before.tobytes() == observation.tobytes()):
+                if hasattr(self.agent, "obs_rms"):
+                    self.agent.obs_rms.update(before.copy())
+                self.sac._rng = key
+                return action.copy()
+            self.prefix = tape = None
+        action = self.agent.sample_actions(self.interactions + 1,
+                                           {"next_observation": before.copy()}, training=True)
+        if tape is not None:
+            tape.append((before.copy(), action.copy(), self.sac._rng))
+        return action
+
     def collect(self, boundary):
         with self.random_state():
             before = self.observation.copy()
-            action_input = {"next_observation": before.copy()}
             # Held-out Exp2 branch collection uses its restored stochastic actor
             # throughout replay warmup. Every measured episode is on-policy.
-            action = self.agent.sample_actions(self.interactions + 1, action_input, training=True)
+            action = self._sample(before)
             limit_raw_steps(self.env, boundary - self.raw)
             after, reward, term, trunc, info = self.env.step(action)
             increment = executed_raw_steps(self.env)
@@ -230,6 +252,7 @@ def run_parent(reference, binding, output, *, wandb_entity,
     trainer = reference.trainer
     seed = _seed("exp3-pilot2", json.dumps(binding["parent"], sort_keys=True))
     saved = {s: reference.shadows[s].critic for s in ("small", "large")}
+    prefix = [] if os.getenv("PILOT2_SHARED_PREFIX") == "1" else None
     gradient_cache = {}
     for group in _group_list():
         pilot, _, mode, rule = group[0]
@@ -249,6 +272,8 @@ def run_parent(reference, binding, output, *, wandb_entity,
             for index, (_, size, _, _) in enumerate(group):
                 state = previous["branches"][index] if previous else None
                 branch = Branch(reference, size, seed, horizon, state)
+                if state is None:
+                    branch.prefix = prefix
                 stack.callback(branch.env.close)
                 branches.append(branch)
             del previous

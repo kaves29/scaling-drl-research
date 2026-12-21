@@ -55,7 +55,7 @@ def rows(root):
     return result
 
 
-def test_two_checkpoints_restart_matches_uninterrupted(tmp_path):
+def test_two_checkpoints_restart_matches_uninterrupted(tmp_path, monkeypatch):
     cadence = 1
 
     def short(*args, **kwargs):
@@ -80,10 +80,12 @@ def test_two_checkpoints_restart_matches_uninterrupted(tmp_path):
             finally:
                 ref.trainer.close()
                 wandb.finish()
+        monkeypatch.delenv("PILOT2_SHARED_PREFIX", raising=False)
         ok, full = execute("full")
         assert ok
         # Exercise the unified default on the interrupted copy, retaining a
         # per-interaction save control for an exact comparison of every row.
+        monkeypatch.setenv("PILOT2_SHARED_PREFIX", "1")
         cadence = None
         ok, _ = execute("resumed", interrupt=True)
         assert not ok
