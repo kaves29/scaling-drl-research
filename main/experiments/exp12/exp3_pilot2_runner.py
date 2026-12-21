@@ -218,6 +218,18 @@ def _group_list():
     return groups
 
 
+def _claimed_groups(output, groups, binding):
+    # A killed supervisor can leave a child briefly alive. Never let a new
+    # assignment and the orphan publish the same pointer concurrently.
+    for group in groups:
+        names = ["-".join(map(str, branch)) for branch in group]
+        path = Path(output) / "__".join(names)
+        path.mkdir(parents=True, exist_ok=True)
+        with (path / ".writer.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield group, names, BranchJournal(path, dict(binding, branches=group))
+
+
 def run_parent(reference, binding, output, *, wandb_entity,
                checkpoint_requested=lambda: False, horizon=RAW_STEPS, save_every=None, groups=None):
     """Return True after all groups finish, False on a checkpointed interruption.
@@ -261,10 +273,9 @@ def run_parent(reference, binding, output, *, wandb_entity,
     saved = {s: reference.shadows[s].critic for s in ("small", "large")}
     prefix = [] if os.getenv("PILOT2_SHARED_PREFIX") == "1" else None
     gradient_cache = {}
-    for group in (_group_list() if groups is None else groups):
+    selected = _group_list() if groups is None else groups
+    for group, names, journal in _claimed_groups(output, selected, binding):
         pilot, _, mode, rule = group[0]
-        names = ["-".join(map(str, branch)) for branch in group]
-        journal = BranchJournal(Path(output) / "__".join(names), dict(binding, branches=group))
         previous = journal.restore()
         if previous and previous["complete"]:
             if any(state["raw"] != horizon for state in previous["branches"]):

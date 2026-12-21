@@ -94,3 +94,14 @@ def test_cooperative_stop_then_serial_resume(tmp_path):
     finally:
         ref.trainer.close()
         f.wandb.finish()
+
+
+def test_concurrent_assignment_cannot_share_journal(tmp_path):
+    from experiments.exp12.exp3_pilot2_runner import _claimed_groups, _group_list
+    groups = _group_list()[:1]
+    first = _claimed_groups(tmp_path, groups, {})
+    next(first)
+    with pytest.raises(BlockingIOError):
+        next(_claimed_groups(tmp_path, groups, {}))
+    first.close()
+    assert len(list(_claimed_groups(tmp_path, groups, {}))) == 1
