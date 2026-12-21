@@ -20,7 +20,7 @@ def _learn(key, actor, critic, target, temperature, batch, gamma, n_step, cdq, t
     return critic, target, info
 
 
-def update_group(sacs, batches, calibration, *, rule, learning, learn_temperature):
+def update_group(sacs, batches, calibration, *, rule, learning, learn_temperature, kl_caches=None):
     """Use one precomputed proposal per branch and its own normalized SAC batch.
 
     Callers pass the same fixed calibration observations for both paired KLs.
@@ -40,7 +40,8 @@ def update_group(sacs, batches, calibration, *, rule, learning, learn_temperatur
         proposals.append(proposal)
         entropies.append(info["train/entropy"])
         actor_metrics.append(info)
-        evaluators.append(kl_evaluator(sac.actor, proposal, calibration))
+        cache = kl_caches[len(evaluators)] if kl_caches is not None else None
+        evaluators.append(kl_evaluator(sac.actor, proposal, calibration, cache))
 
     if rule == "matched":
         actors, match = matched_update(originals, proposals, evaluators)

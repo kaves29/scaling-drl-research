@@ -56,7 +56,7 @@ def _program(model, tree, shapes):
     def distance(weights, batch, old_leaves):
         candidate = distribution(weights, batch)
         old = jax.tree.unflatten(jax.tree.structure(candidate), old_leaves)
-        return jnp.mean(old.kl_divergence(candidate))
+        return jnp.mean(old.kl_divergence(candidate)), jax.tree.leaves(candidate)
 
     old = jax.make_jaxpr(forward)(params, obs)
     test = jax.make_jaxpr(distance)(params, obs, jax.eval_shape(forward, params, obs))
@@ -69,11 +69,17 @@ _scale = jax.jit(lambda f, d: jax.tree.map(lambda v: f * v, d))
 _add = jax.jit(lambda a, d: jax.tree.map(jnp.add, a, d))
 
 
-def staged_kl(original, proposal, observations):
+def staged_kl(original, proposal, observations, reuse=None):
     leaves, tree = jax.tree.flatten((original.params, observations))
     with jax.default_matmul_precision("highest"):
         forward, distance = _program(original.network_def, tree, tuple((v.shape, v.dtype) for v in leaves))
-        old = forward(original.params, observations)
+        # Only a full accepted proposal becomes the next actor by identity.
+        if reuse is not None and reuse.get("actor") is original and reuse["obs"] is observations:
+            old = reuse["distribution"]
+        else:
+            old = forward(original.params, observations)
+        if reuse is not None:
+            reuse.clear()
 
     delta = None
 
@@ -85,7 +91,10 @@ def staged_kl(original, proposal, observations):
                 delta = _delta(original.params, proposal.params)
             params = _add(original.params, _scale(fraction, delta))
         with jax.default_matmul_precision("highest"):
-            return float(distance(params, observations, old)[0])
+            value, *candidate = distance(params, observations, old)
+            if reuse is not None and fraction == 1.0:
+                reuse.update(actor=proposal, obs=observations, distribution=candidate)
+            return float(value)
 
     return evaluate
 

@@ -108,14 +108,14 @@ def measure(name, fn):
     return timed
 
 
-def kl(original, proposal, obs):
-    return measure("KL", original_eval(original, proposal, obs))
+def kl(original, proposal, obs, cache=None):
+    return measure("KL", original_eval(original, proposal, obs, cache))
 
 
 original_eval = t.kl_evaluator
 
 
-def run(horizon, name):
+def run(horizon, name, warmup=1):
     with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as ctx:
         root = Path(tmp)
         for target, value in [
@@ -152,6 +152,10 @@ def run(horizon, name):
 
         ctx.enter_context(patch.object(r, "run_parent", short))
         ref = fixture(root / "reference", name)
+        ref.cfg.buffer.min_length = warmup
+        if warmup > 1:
+            sac = type(ref.trainer._sac_agent)
+            ctx.enter_context(patch.object(sac, "sample_actions", measure("policy", sac.sample_actions)))
         try:
             start = clock()
             success = u.run_longitudinal(
@@ -175,6 +179,8 @@ def run(horizon, name):
                 json.dumps(
                     dict(
                         env=name,
+                        warmup=warmup,
+                        heldout=ref.heldout_sha,
                         seconds=elapsed,
                         phases=phases,
                         verify_seconds=verify_seconds,
@@ -209,7 +215,8 @@ def run(horizon, name):
 if __name__ == "__main__":
     if jax.default_backend() != "cpu" or not sys.argv[1:]:
         sys.exit("Set JAX_PLATFORMS=cpu and supply one or more environment names")
-    for name in sys.argv[1:]:
+    extended = sys.argv[1] == "--warmup"
+    for name in sys.argv[2 if extended else 1:]:
         totals.clear()
         calls.clear()
-        run(8, name)
+        run(32 if extended else 8, name, 14 if extended else 1)

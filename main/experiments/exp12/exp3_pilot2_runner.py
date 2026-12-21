@@ -277,6 +277,7 @@ def run_parent(reference, binding, output, *, wandb_entity,
                 stack.callback(branch.env.close)
                 branches.append(branch)
             del previous
+            kl_caches = [{} for _ in branches]
             control_obs = control_hash = None
             rows = []
             while any(b.raw < horizon for b in branches):
@@ -297,7 +298,7 @@ def run_parent(reference, binding, output, *, wandb_entity,
                 for _ in range(counts[0]):
                     updates = update_group([b.sac for b in branches], [b.batch() for b in branches],
                                            control_obs, rule=rule, learning=mode == "learning",
-                                           learn_temperature=True)
+                                           learn_temperature=True, kl_caches=kl_caches)
                     for branch, row, update in zip(branches, records, updates):
                         branch.ticks += 1
                         row["updates"].append(dict(update, tick=branch.ticks, calibration_sha256=control_hash))
