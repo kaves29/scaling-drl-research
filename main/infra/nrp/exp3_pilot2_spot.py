@@ -7,6 +7,8 @@ from unittest.mock import patch
 import hashlib
 import json
 import os
+import subprocess
+import threading
 import sys
 import time
 from pathlib import Path
@@ -56,9 +58,13 @@ def diagnostics():
     counts, seconds, failures = Counter(), Counter(), Counter()
     first = {}
     original = controls._kl
+    corrections = Counter()
+    negatives = {}
+    active = [None]
 
     def checked(evaluate, fraction):
         def observed(value):
+            active[0] = value
             result = evaluate(value)
             if not (0 <= result < float("inf")):
                 failures[str(value)] += 1
@@ -82,6 +88,18 @@ def diagnostics():
 
     with ExitStack() as stack:
         stack.enter_context(patch.object(controls, "_kl", checked))
+        kl_module = sys.modules.get("experiments.exp12.exp3_pilot2_kl")
+        if hasattr(kl_module, "_verify_negative"):
+            verify = kl_module._verify_negative
+
+            def audited(value, old, candidate):
+                result = verify(value, old, candidate)
+                key = str(active[0])
+                negatives.setdefault(key, dict(raw=str(value), recomputed=str(result)))
+                corrections[key] += int(result >= 0)
+                return result
+
+            stack.enter_context(patch.object(kl_module, "_verify_negative", audited))
         for obj, name in [
             (unified, "shadow_step"),
             (unified, "evaluate_checkpoint"),
@@ -98,7 +116,76 @@ def diagnostics():
             inclusive_seconds=seconds,
             invalid_by_fraction=failures,
             first_invalid_value=first,
+            negative_examples=negatives,
+            recovered_by_fraction=corrections,
         )
+
+
+@contextmanager
+def monitor(inventory):
+    stop = threading.Event()
+    samples = [inventory()]
+    errors = []
+
+    def sample():
+        while not stop.is_set():
+            try:
+                samples.append(inventory())
+            except Exception as e:
+                errors.append(type(e).__name__)
+            stop.wait(1)
+
+    thread = threading.Thread(target=sample)
+    thread.start()
+    stats = {}
+    try:
+        yield stats
+    finally:
+        stop.set()
+        thread.join()
+        if not samples:
+            raise RuntimeError("GPU metrics unavailable")
+        for i, gpu in enumerate(zip(*samples)):
+            busy = [x["utilization"] for x in gpu if x["utilization"] is not None]
+            stats[str(i)] = dict(
+                name=gpu[0]["name"],
+                samples=len(gpu),
+                errors=len(errors),
+                peak_used_mib=max(x["used_mib"] for x in gpu),
+                mean_busy_pct=sum(busy) / len(busy) if busy else None,
+            )
+
+
+def paired(args):
+    root = args.out.resolve()
+    root.mkdir(parents=True, exist_ok=False)
+    receipts = []
+    for mode in ("serial", "parallel"):
+        cmd = [
+            sys.executable,
+            str(Path(__file__).resolve()),
+            str(args.manifest),
+            args.sha256,
+            args.environment,
+            args.regime,
+            str(root / mode),
+            "--seed",
+            str(args.seed),
+            "--trial",
+            mode,
+            "--branch-processes",
+            str(args.branch_processes),
+            "--cpu-count",
+            str(args.cpu_count),
+        ]
+        if args.shared_prefix:
+            cmd.append("--shared-prefix")
+        subprocess.run(cmd, check=True)
+        receipts.append(json.loads((root / mode / "receipt.json").read_text()))
+    for key in ("binding", "commit", "heldout", "records", "training", "health"):
+        if receipts[0][key] != receipts[1][key]:
+            raise ValueError("parallel comparison failed: " + key)
+    print("PARITY_MATCH", [(r["processes"], r["seconds"], r["gpu"]) for r in receipts])
 
 
 def main():
@@ -118,12 +205,32 @@ def main():
         "--round1", action="store_true", help="use ff0823e5 as control"
     )
     parser.add_argument("--shared-prefix", action="store_true")
+    parser.add_argument("--paired", action="store_true")
+    parser.add_argument(
+        "--trial", choices=("serial", "parallel"), help=argparse.SUPPRESS
+    )
+    parser.add_argument("--branch-processes", type=int, default=4)
+    parser.add_argument("--cpu-count", type=int, default=os.cpu_count() or 1)
     args = parser.parse_args()
-    if args.shared_prefix and not args.compare:
+    if (args.paired or args.trial == "parallel") and args.branch_processes < 2:
+        parser.error("parallel qualification requires at least two processes")
+    if args.paired:
+        if args.compare or args.trial or args.round1 or args.round2:
+            parser.error("paired mode uses the current checkout for both trials")
+        return paired(args)
+    if args.trial and args.compare:
+        parser.error("a trial cannot use a prior receipt")
+    if args.shared_prefix and not (args.compare or args.trial):
         parser.error("prefix reuse is candidate-only")
     os.environ["PILOT2_SHARED_PREFIX"] = "1" if args.shared_prefix else "0"
     os.environ["WANDB_MODE"] = "disabled"
     sys.path.insert(0, str(Path.cwd()))
+    sys.path.append(str(Path(__file__).resolve().parent))
+    from exp3_pilot2_resources import configure, inventory
+
+    args.workers_per_gpu = 1
+    args.parallel_branches = args.trial == "parallel"
+    configure(args)
     import jax
     import jaxlib
     from infra.nrp.exp3_pilot2_pool import clean_source_commit
@@ -144,11 +251,15 @@ def main():
         baseline = "ff0823e5da300f162f0e86bcdd4a67e51e758437"
     if args.round2:
         baseline = "d1c7fd76ff82ce4580ace896f0680eec89569b7e"
-    if not args.compare and commit != baseline:
+    if not args.trial and not args.compare and commit != baseline:
         parser.error("collect the pinned baseline first")
-    if len(jax.devices()) != 1 or jax.devices()[0].platform != "gpu":
-        parser.error("one approved visible GPU required")
+    if jax.default_backend() != "gpu":
+        parser.error("GPU backend required")
     set_matmul_precision()
+    if os.getenv("EXP12_JAX_CACHE_ROOT"):
+        from experiments.exp12.precision import configure_compilation_cache
+
+        configure_compilation_cache()
     row = admit_population(args.manifest, args.sha256)[
         args.environment, args.seed, args.regime
     ]
@@ -188,7 +299,9 @@ def main():
             return bool(ref.trainer.extra_state.get(unified.COMPLETED))
 
         setup = time.monotonic() - start
-        with diagnostics() as stats:
+        if args.trial == "parallel":
+            os.environ["PILOT2_SPOT_DIR"] = str(root)
+        with diagnostics() as stats, monitor(inventory) as gpu:
             finished = unified.run_longitudinal(
                 ref, root, source_commit=commit, stop=stop, wandb_entity=None
             )
@@ -201,6 +314,15 @@ def main():
             binding=binding,
             setup_seconds=setup,
             diagnostics=stats,
+            processes=int(os.environ["PILOT2_PROCESSES"]),
+            gpu=gpu,
+            health={
+                p.parent.name: json.loads(p.read_text()).get("health")
+                for p in root.glob("checkpoint-*/*/LATEST.json")
+            },
+            children=[
+                json.loads(p.read_text()) for p in sorted(root.glob("child-*.json"))
+            ],
             seconds=elapsed,
             records=scientific_records(root),
             training=unified.training_fingerprint(ref),
@@ -213,9 +335,11 @@ def main():
             before[k] != result[k] for k in ("records", "training", "heldout")
         ):
             raise ValueError("record or training fingerprint mismatch")
-        if stats["invalid_by_fraction"]:
+        if stats["invalid_by_fraction"] or any(
+            (h or {}).get("flagged") for h in receipt["health"].values()
+        ):
             print("WARNING: invalid KL, review receipt before scientific use")
-        print(path, elapsed, "matched" if args.compare else "baseline")
+        print(path, elapsed, args.trial or ("matched" if args.compare else "baseline"))
     finally:
         ref.trainer.close()
 

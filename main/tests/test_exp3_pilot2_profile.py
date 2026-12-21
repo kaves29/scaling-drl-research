@@ -62,3 +62,29 @@ def test_group_health_survives_restart(tmp_path, monkeypatch):
     assert journal.entry["health"] == dict(updates=3, invalid=1, skipped=2,
         zero=2, scaled=1, invalid_fraction=1/3, flagged=True)
     assert journal.entry["hardware"][0]["total_mib"] == 24000
+
+
+def test_spot_monitor_and_peer_comparison(tmp_path, monkeypatch):
+    from argparse import Namespace
+    from infra.nrp import exp3_pilot2_spot as spot
+    import json
+
+    with spot.monitor(lambda: [dict(name="test", used_mib=123, utilization=77)]) as stats:
+        pass
+    assert stats["0"]["peak_used_mib"] == 123
+    assert stats["0"]["mean_busy_pct"] == 77
+
+    def stub(cmd, check):
+        out = Path(cmd[6])
+        out.mkdir()
+        receipt = dict(binding={}, commit="fixture", records={}, training="a",
+                       heldout="b", health={}, seconds=1, gpu=stats, processes=1)
+        if out.name == "parallel":
+            receipt.update(training="mismatch", processes=4)
+        (out / "receipt.json").write_text(json.dumps(receipt))
+
+    monkeypatch.setattr(spot.subprocess, "run", stub)
+    with pytest.raises(ValueError, match="training"):
+        spot.paired(Namespace(out=tmp_path / "pair", manifest=tmp_path / "m",
+                    sha256="sha", environment="dog-run", regime="small", seed=1,
+                    branch_processes=4, cpu_count=6, shared_prefix=False))
