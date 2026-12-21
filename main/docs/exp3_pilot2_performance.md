@@ -196,3 +196,205 @@ For the spot commands above add --round1 to both calls for ff0823e5.
 Run the candidate again with a fresh output and --shared-prefix against the
 same control. Repeat per environment and regime. The script forces the
 default off unless explicitly requested and records the mode in the receipt.
+
+## Round 3, 2026-12-21
+
+**Do not qualify these historical humanoid assays as successful controlled learning.**
+[Timing and parity receipts](exp3_pilot2_round3.json) include aggregate counts and
+timestamps, with no training records. No new cluster jobs. The historical
+production source in a sampled journal is dff6d89b. Its actor and controls
+file hashes matched the local files. The original pods were gone. The shared
+NRP volume was readable at
+`/data-west/echocritic-transfer/exp2-next-20261129/exp3-pilot2-unified/pool`.
+No pod stdout or profiler trace was recovered.
+
+### Production wall time
+
+Measured minutes, averaged over seed 1, both regimes, checkpoints 1 and 2,
+December 7–11. Each assay had ten groups and each group had 100 JSONL
+segments. File modification times proxy flushes. They include filesystem
+delay, other tenants and pauses. The table uses consecutive differences of
+segment times 1, 49, 50 and 100 within a group. The remainder between groups
+includes setup, publication and the next group's first segment.
+
+| Interval | Humanoid | Dog |
+|---|---:|---:|
+| Replay fill before first update segment | 51.5 | 71.0 |
+| Transition to first update | 1.2 | 1.7 |
+| Capped A after segment 50 | 82.4 | 313.7 |
+| Stock B after segment 50 | 60.0 | 68.2 |
+| Matched C after segment 50 | 68.6 | 201.1 |
+| Between groups | 2.7 | 21.8 |
+| First to last segment | 266.3 | 677.4 |
+
+Before the first segment, held-out archive to first flush took 24.8–25.2 min
+for humanoid and 25.6–27.2 min for dog. Between checkpoints 1 and 2 the
+gaps were 17.7–18.2 and 22.1–24.8 min respectively. Both include critic
+training. Initial setup alone is unidentifiable. Parent metadata was rewritten
+on dog, so it cannot time process start. Myo key's corresponding initial
+archive gap was 16.5–17.8 min. Its eight completed A groups had a median
+75.3 min after segment 50. No complete Myo checkpoint or pen directory
+was available in the sampled pool.
+
+A and C explain 88.5% of the difference by interval, without isolating
+hardware effects. Among seed 1 small checkpoint 1 segments 60, 80 and 95
+by mtime, 1,924/2,400 dog A records and 1,200/2,400 dog C records applied
+non-unit scales, with no invalid KL. Humanoid skipped all 4,800 controlled
+records. A second sample at segment 75 covering both seeds, both regimes
+and checkpoints 1–2 has 12,800/12,800 invalid humanoid A/C records.
+Logged proposed KL ranged from 0.00824 to 0.18858 in A and 0.00169 to
+0.09209 in C. Positive proposals suggest later validation failures.
+The journals do not record failed trial values. Preserve the original policy
+until a separate scientific decision. The spot script now records the failed
+fraction and first invalid scalar per fraction. An invalid result can match
+a baseline digest. Check both.
+
+### Environment and phase measurements
+
+Run `python -m infra.nrp.exp3_pilot2_physics` on CPU. Seed 1 random controls,
+100 warmup then 2,000 timed interactions, mean contacts at interaction end.
+Episode lengths include completed warmup episodes, with early endings and
+wrapper behavior. All use 20,000 raw steps per branch, repeat 2, replay
+minimum 5,000 and two updates per eligible interaction. Observation width
+is the actor input. Critic width is observation plus action. Isolated costs
+use ten copies of the final state, each advanced for 100 raw-equivalent
+steps with fixed controls. These states differ from the wrapped benchmark.
+Only final qpos, qvel and act bytes were compared, all equal.
+
+| Task | Obs/action/critic | nv/substeps | Contacts | Episode mean / configured limit | Wrapped µs/raw | Isolated µs/raw serial / four threads |
+|---|---|---|---:|---|---:|---|
+| Humanoid | 67/21/88 | 27/5 | 2.11 | 1001.5 / 1000 | 149 | 85 / 27 |
+| Dog | 223/38/261 | 79/3 | 3.84 | 1001.5 / 1000 | 411 | 533 / 168 |
+| Key | 93/39/132 | 24/10 | 14.46 | 93.6 / 100 | 626 | 419 / 132 |
+| Pen | 83/39/122 | 29/5 | 4.38 | 23.3 / 100 | 325 | 184 / 58 |
+
+Measured exclusive host seconds per short checkpoint, warm persistent cache,
+round 2 / round 3. Other includes environment, sampling, save and journal.
+Two checkpoints each. Compilation can occur even with cache hits.
+
+| Phase | Humanoid | Dog | Key | Pen |
+|---|---:|---:|---:|---:|
+| Assay residual | .339/.329 | .919/.904 | .317/.292 | .299/.295 |
+| Branch updates | .485/.494 | .435/.431 | .455/.441 | .442/.434 |
+| KL | .514/.496 | .513/.509 | .522/.547 | .528/.510 |
+| Critic | .124/.123 | .091/.094 | .139/.133 | .088/.088 |
+| Gradient | .159/.153 | .081/.079 | .154/.153 | .151/.146 |
+| Temperature | .113/.115 | .113/.111 | .126/.114 | .115/.123 |
+| Other | .151/.146 | .177/.170 | .192/.189 | .174/.172 |
+| Total | 1.885/1.856 | 2.328/2.298 | 1.905/1.869 | 1.796/1.768 |
+
+### Engineering trials
+
+The JSON keys cold and hot are round 2, final is the journal-only candidate,
+new is a discarded itemgetter gather experiment, and formula is the retained
+journal plus diagonal KL path. Run the round 2 profiler as above with
+JAX_LOG_COMPILES=1, a private JAX_COMPILATION_CACHE_DIR reused between
+processes and JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS=0.1. Cold and warm
+totals inside the fixture were 18.924 and 15.829 s over eight checkpoints.
+There were 12 and 30 persistent hit messages. Both logs contained 1,126
+Compiling messages, including 16 update_actor, eight _learn and four
+_sample_sac_actions. These messages are not hardware compile counts.
+Production already configures a persistent cache. No evidence supports an
+additional recurring gain from ahead-of-time compilation.
+
+All four formula branch, shadow, held-out and training digests matched hot.
+Journal hashes now stream during writes, removing 40 post-write file reads
+per short fixture. Integrity verification on restore remains. Six writes
+of protocol-5 float32 arrays had median local time 0.884 to 0.767 ms for
+1 MiB and 23.52 to 15.44 ms for 32 MiB. Do not infer remote savings.
+Background snapshots require immutable replay copies or synchronization
+and were not implemented.
+
+The direct-division diagonal expression gave 2699446784 versus 2699446528
+on the pen stress pair. The retained path reproduces reciprocal multiplication,
+singleton axes and staged reductions. Non-qualified distributions or TFP
+versions use the original path. A width-128 residual actor, batch 256, keys
+4 for observations and 1/2 for parameters, proposal size 0.001, matched all
+111 fractions per shape (six test fractions plus range(29,4096,39)/4096).
+Median µs per KL over four sweeps were 685/639, 736/719, 724/691, 727/733
+in table order. No gain claimed for pen. Python gather substitution left dog
+KL at .523 versus .513 seconds and was dropped. Flax and distribution objects
+are constructed during tracing. Whole-step jit, scan over adaptive refinement,
+vmap, pmap, buffer donation and MJX were screened only. Host simulators,
+adaptive discrete decisions, shared parent buffers and lack of multiple
+approved devices prevent inferring parity from these benchmarks.
+
+**CPU concurrency.** From main with the same CPU and offline settings run
+`python -m infra.nrp.exp3_pilot2_process_profile --horizon 256`, then append
+`--balanced`. Each worker reconstructs both tiny parent checkpoints and
+runs disjoint complete groups in scratch storage. Per-group order is retained,
+including paired members. Compare the sorted map of 20 journal digests,
+shadow logs, held-out and final training state. No shared production claim,
+concurrent publication or distributed restart is exercised. Results below
+are measured seconds, one trial per schedule. The second assay span includes
+worker skew. The maximum worker time assumes a synchronized start.
+
+| Dog fixture, 256 raw steps | Two-checkpoint wall | Second span | Second maximum |
+|---|---:|---:|---:|
+| Serial | 28.15 | 10.56 | 10.56 |
+| Two processes | 18.76 | 5.83 | 5.81 |
+| Four processes | 19.13 | 7.20 | 4.05 |
+| Serial repeat | 27.20 | 10.49 | 10.49 |
+| Four balanced | 17.19 | 6.29 | 4.61 |
+
+All five proofs matched. The earlier 80-step trial (before diagonal KL) gave
+14.41/10.80/13.19 s at one/two/four processes. A separate dog 32-step thread
+prototype serialized global RNG exchanges and kept paired groups together.
+Second-trial wall rose from 5.78 to 7.93 s at four threads with identical
+canonical rows and shadow fingerprint. No parallel production change.
+For two existing workers, four CPU cores are a plausible starting point for
+serial dispatch. Two group processes per worker would already occupy four
+cores before JAX helpers and I/O. Keep eight for that experiment. Neither
+the best workers/GPU nor GPU memory headroom was measured. A single GPU
+shared between more JAX processes may serialize dispatch or exhaust memory.
+
+Use --round2 on both existing spot commands with the new external script.
+Keep both checkouts clean. Compare setup_seconds, diagnostics.inclusive_seconds,
+calls and invalid_by_fraction. First-call timings are included in totals.
+Inclusive timers overlap and do not measure GPU kernels. Do not add them.
+Baseline equality alone does not qualify controlled learning.
+
+### Planning scenarios and scientific alternatives
+
+Using the prior CPU-transfer assumptions times formula/hot gives 16.5–17.9 h
+humanoid, 46.6 h dog, 18.0 h key and 17.3 h pen per parent. These tiny
+differences may be noise. Treat Myo as uncalibrated. The key A post-warmup
+median resembles dog more than humanoid. A dog sensitivity calculation
+leaves all except the 514.7 A/C post-fill minutes unchanged, including the
+23.5 min gap, and divides those 514.7 min by 3.14. This gives about 87.5 h
+per parent. Neither scenario is a measured forecast. Do not budget on a
+15-hour assumption.
+
+Method changes below are proposals only, ranked by potential savings
+relative to loss of evidence. Effects use historical dog interval shares
+or specified ideal scaling, with unchanged non-assay costs where possible.
+Speedups are independent scenarios and must not be multiplied.
+
+| Rank | Proposal | Estimated gain | Affected measurement and risk |
+|---|---|---|---|
+| 1 | Retain five spaced assays, train all critics | 2.81x at historical costs | Loses ten response points, can miss transient effects |
+| 2 | Retain four assays, including both ends | 3.43x at historical costs | Only four adaptation probes, weaker longitudinal inference |
+| 3 | Reduce bisections from 12 to 6 | At most 1.58x if half of A/C after fill vanished | Coarser scales, altered skips, KL matching and trajectories |
+| 4 | Stop branches at 15k raw | About 1.71x if learning time halves | Removes 20k marker, changes adaptation endpoint |
+| 5 | Remove one A cap per capacity | About 1.3x if half of A time removed | Loses dose response and one paired contrast |
+| 6 | Subsample diagnostic observations or gradient times | Unknown, small fixture share only | More gradient variance, loss of temporal resolution |
+| 7 | Share post-update rollouts across groups | Unquantified | Invalidates independent on-policy trajectories and replay interpretation |
+
+For m assays the historical estimate is (677.4+23.5)/(677.4*m/15+23.5).
+If engineering accelerates only the assays, unchanged critic costs take a
+larger share. Four assays therefore do not guarantee 15 h. Do not adopt a
+protocol change without rechecking the estimand and checkpoint schedule.
+
+### External references checked 2026-12-21
+
+- [JAX persistent cache](https://docs.jax.dev/en/latest/persistent_compilation_cache.html) and [issue 22281](https://github.com/jax-ml/jax/issues/22281) informed the separate cold/hot and tracing checks.
+- [JAX asynchronous dispatch](https://docs.jax.dev/en/latest/async_dispatch.html), [control flow](https://docs.jax.dev/en/latest/201/control-flow.html) and [donation](https://docs.jax.dev/en/latest/buffer_donation.html) informed timing boundaries, scan and ownership screening.
+- [Flax tracing](https://flax.readthedocs.io/en/latest/migrating/pytorch_to_jax_flax.html) and [TFP multivariate KL](https://github.com/tensorflow/probability/blob/main/tensorflow_probability/python/distributions/mvn_linear_operator.py) informed the staged specialization. Local TFP 0.24.0 JAX equations govern equality.
+- [MuJoCo Python rollout](https://mujoco.readthedocs.io/en/latest/python.html) and [dm_control dog source](https://github.com/google-deepmind/dm_control/blob/main/dm_control/suite/dog.py) informed isolated stepping. Local simulator measurements determine dimensions.
+- [SAC](https://arxiv.org/abs/1801.01290), [SimBa paper](https://proceedings.iclr.cc/paper_files/paper/2025/hash/741aab8b41a2987867acc9939ad50383-Abstract-Conference.html) and [reference implementation](https://github.com/SonyResearch/simba) informed the distinction between the base algorithm and experimental branch controls. None supplies the measured speedups.
+
+CPU suite at 462a0b4f passed 56 tests and 14 subtests, including both
+interruption modes. Two Orbax restore warnings reported sharding metadata
+fallback. Formula digests also matched the archived round 2 A2 receipts for
+every environment (branch, normalized critic and shadow state). No
+full-size GPU numerical equivalence or parallel production resume claim.
