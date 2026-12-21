@@ -22,7 +22,7 @@ def test_streamed_digest_uses_order_and_values():
 def test_candidate_resources():
     path = Path(__file__).parents[1] / "infra/nrp/exp3_pilot2_l40.patch.yaml"
     pod = yaml.safe_load(path.read_text())["spec"]["template"]["spec"]
-    assert pod["nodeSelector"]["nvidia.com/gpu.product"] == "NVIDIA-L40"
+    assert "nvidia.com/gpu.memory" in str(pod["affinity"])
     (container,) = pod["containers"]
     assert container["name"] == "pilot"
     resources = container["resources"]
@@ -30,10 +30,34 @@ def test_candidate_resources():
         resources["requests"]
         == resources["limits"]
         == {
-            "cpu": "4",
+            "cpu": "12",
             "memory": "64Gi",
             "ephemeral-storage": "20Gi",
             "nvidia.com/gpu": 1,
         }
     )
     assert WORKERS_PER_GPU == 2
+
+
+def test_memory_and_cpu_budget_includes_resident_parent():
+    from infra.nrp.exp3_pilot2_resources import layout
+
+    assert layout(46000, 24, 4)[:2] == (4, 1)
+    assert layout(32000, 18, 4)[:2] == (3, 1)
+    assert layout(24000, 12, 4)[:2] == (2, 1)
+    assert layout(46000, 24, 4, 4)[:2] == (1, 4)
+    assert layout(32000, 18, 3, 4)[:2] == (1, 2)
+    with pytest.raises(ValueError):
+        layout(24000, 12, 2, 4)
+
+
+def test_group_health_survives_restart(tmp_path, monkeypatch):
+    from experiments.exp12.exp3_pilot2_journal import BranchJournal
+
+    monkeypatch.setenv("PILOT2_HARDWARE", '[{"name":"test","total_mib":24000}]')
+    for reason, scale in [("invalid_kl", 0), ("match_tolerance", 0), (None, 0.4)]:
+        journal = BranchJournal(tmp_path, {})
+        journal.save({}, [dict(updates=[dict(skip_reason=reason, scale=scale)])])
+    assert journal.entry["health"] == dict(updates=3, invalid=1, skipped=2,
+        zero=2, scaled=1, invalid_fraction=1/3, flagged=True)
+    assert journal.entry["hardware"][0]["total_mib"] == 24000

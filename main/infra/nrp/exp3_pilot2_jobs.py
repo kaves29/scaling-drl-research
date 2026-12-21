@@ -1,4 +1,4 @@
-"""Generate eight Pilot 2 L40 Jobs after the admission gates are satisfied."""
+"""Generate Pilot 2 GPU Jobs after the admission gates are satisfied."""
 import argparse
 import json
 from pathlib import Path
@@ -28,7 +28,7 @@ def build_jobs(*, image, source_commit, admissions_sha256, runtime_pvc, parent_p
         raise ValueError("source bundle must be on the parents mount")
     if min(work_seconds, grace_seconds) < 1 or (not unified and deadline_seconds <= work_seconds + grace_seconds):
         raise ValueError("deadline must exceed work plus checkpoint grace")
-    resources = {"cpu": "8", "memory": "64Gi", "ephemeral-storage": "20Gi", "nvidia.com/gpu": 1}
+    resources = {"cpu": "12", "memory": "64Gi", "ephemeral-storage": "20Gi", "nvidia.com/gpu": 1}
     jobs = []
     base = "/data/output/exp3-pilot2-unified" if unified else "/data/output/exp3-pilot2"
     for index in range(10 if unified else 8):
@@ -43,14 +43,14 @@ def build_jobs(*, image, source_commit, admissions_sha256, runtime_pvc, parent_p
                     "--manifest-sha256", admissions_sha256, "--source-commit", source_commit,
                     "--pool", base + "/pool", "--wandb-entity", wandb_entity,
                     "--work-seconds", str(work_seconds), "--checkpoint-grace-seconds", str(grace_seconds)]
+        args.extend(["--cpu-count", resources["cpu"]])
         home = f"/tmp/exp3-pilot2-home-{index}"
         wandb_dir = f"{base}/wandb-{index}"
-        cache_dir = f"{base}/jax-cache-{index}"
+        cache_dir = f"{base}/jax-cache"
         guard = ("import jax,jax.numpy as jnp,subprocess,wandb; "
-                 "assert jax.default_backend()=='gpu' and len(jax.devices())==1; "
+                 "assert jax.default_backend()=='gpu' ; "
                  "x=jax.jit(lambda y:y.sum())(jnp.array([1.,2.])); x.block_until_ready(); assert float(x)==3.; "
                  "name=subprocess.check_output(['nvidia-smi','--query-gpu=name','--format=csv,noheader'],text=True).strip(); "
-                 "assert 'L40' in name and 'L40S' not in name; "
                  "assert wandb.Api(timeout=30).viewer is not None; print('GPU_WANDB_GUARD_OK',name,flush=True)")
         worker = (shlex.join(["/opt/pilot2-venv/bin/python", "-c", guard]) + "\nexec " +
                   shlex.join(["/opt/pilot2-venv/bin/python", *args]))
@@ -86,7 +86,10 @@ def build_jobs(*, image, source_commit, admissions_sha256, runtime_pvc, parent_p
                      "ttlSecondsAfterFinished": 604800,
                      "template": {"spec": {"restartPolicy": "Never",
                          "terminationGracePeriodSeconds": grace_seconds,
-                         "nodeSelector": {"nvidia.com/gpu.product": "NVIDIA-L40"},
+                         "affinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {
+                             "nodeSelectorTerms": [{"matchExpressions": [
+                                 {"key": "nvidia.com/gpu.memory", "operator": "Gt", "values": ["19073"]}
+                             ]}]}}},
                          "containers": [{"name": "pilot", "image": image,
                              "command": ["bash", "-lc", command],
                              "env": [

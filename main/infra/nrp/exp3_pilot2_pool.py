@@ -216,7 +216,7 @@ def supervise(args, receipts, binding):
 
     workers = [
         ctx.Process(target=worker, args=(args, receipts, binding, stop))
-        for _ in range(NRP_WORKERS_PER_GPU)
+        for _ in range(args.workers_per_gpu)
     ]
     deadline = time.monotonic() + args.work_seconds
     started = []
@@ -259,6 +259,8 @@ def main():
     parser.add_argument("--wandb-entity", required=True)
     parser.add_argument("--work-seconds", type=int, required=True)
     parser.add_argument("--checkpoint-grace-seconds", type=int, required=True)
+    from infra.nrp.exp3_pilot2_resources import configure, options
+    options(parser, NRP_WORKERS_PER_GPU, parallel=False)
     args = parser.parse_args()
     if args.work_seconds < 1 or args.checkpoint_grace_seconds < 1:
         parser.error("work and checkpoint grace must be positive")
@@ -275,6 +277,7 @@ def main():
         "restore_hook": args.restore_hook,
         "wandb_entity": args.wandb_entity,
     }
+    configure(args)
     bind_pool(args.pool, binding)
     return supervise(args, receipts, binding)
 

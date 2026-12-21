@@ -1,15 +1,23 @@
 # Strategic merge patch for an unsubmitted unified Job template.
-# The code contract continues to spawn exactly two parent workers per GPU.
+# Default two parent workers, six CPU cores each.
 spec:
   template:
     spec:
       nodeSelector:
-        nvidia.com/gpu.product: NVIDIA-L40
+        nvidia.com/gpu.product: null
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: nvidia.com/gpu.memory
+                    operator: Gt
+                    values: ["19073"]
       containers:
         - name: pilot
           resources:
             requests: &pilot_resources
-              cpu: "4"
+              cpu: "12"
               memory: 64Gi
               ephemeral-storage: 20Gi
               nvidia.com/gpu: 1

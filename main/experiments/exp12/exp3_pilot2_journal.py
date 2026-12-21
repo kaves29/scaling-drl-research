@@ -96,6 +96,22 @@ class BranchJournal:
             segments.append(_publish(self.directory, write_rows, ".jsonl"))
         state_hash = _publish(self.directory, lambda f: pickle.dump(state, f, protocol=5), ".pkl")
         entry = dict(version=1, binding=self.binding, segments=segments, state=state_hash)
+        prior = self.entry or {}
+        health = dict(prior.get("health", dict(updates=0, invalid=0, skipped=0, zero=0, scaled=0)))
+        for row in rows:
+            for update in row.get("updates", ()):
+                reason = update.get("skip_reason")
+                health["updates"] += 1
+                health["invalid"] += int(reason == "invalid_kl")
+                health["skipped"] += int(reason is not None)
+                health["zero"] += int(update["scale"] == 0)
+                health["scaled"] += int(0 < update["scale"] < 1)
+        health["invalid_fraction"] = health["invalid"] / max(1, health["updates"])
+        health["flagged"] = health["invalid"] > 0
+        if health["flagged"] and not prior.get("health", {}).get("flagged"):
+            print("PILOT2_INVALID_KL", self.directory.name, health, flush=True)
+        entry["health"] = health
+        entry["hardware"] = json.loads(os.environ.get("PILOT2_HARDWARE", "[]"))
         with tempfile.NamedTemporaryFile(dir=self.directory, delete=False) as stream:
             stream.write(json.dumps(entry, sort_keys=True, allow_nan=False).encode())
             stream.flush()

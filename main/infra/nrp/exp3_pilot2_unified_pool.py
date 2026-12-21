@@ -45,7 +45,7 @@ def supervise(args, rows, binding):
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, request_stop)
     workers = [ctx.Process(target=worker, args=(args, rows, binding, stop))
-               for _ in range(WORKERS_PER_GPU)]
+               for _ in range(args.workers_per_gpu)]
     started = []
     deadline = time.monotonic() + args.work_seconds
     try:
@@ -82,6 +82,8 @@ def main():
     parser.add_argument("--wandb-entity", required=True)
     parser.add_argument("--work-seconds", type=int, required=True)
     parser.add_argument("--checkpoint-grace-seconds", type=int, required=True)
+    from infra.nrp.exp3_pilot2_resources import configure, options
+    options(parser, WORKERS_PER_GPU, parallel=True)
     args = parser.parse_args()
     if min(args.work_seconds, args.checkpoint_grace_seconds) < 1:
         parser.error("time limits must be positive")
@@ -92,6 +94,7 @@ def main():
     rows = admit_population(args.parent_manifest, args.manifest_sha256)
     binding = dict(protocol=PROTOCOL, source_commit=args.source_commit,
                    manifest_sha256=args.manifest_sha256, wandb_entity=args.wandb_entity)
+    configure(args)
     bind_pool(args.pool, binding)
     print("UNIFIED_ADMITTED", len(rows), flush=True)
     return supervise(args, rows, binding)

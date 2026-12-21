@@ -14,7 +14,7 @@ class Pilot2JobTests(unittest.TestCase):
                          bundle_sha256="d" * 64, work_seconds=1000, grace_seconds=120,
                          deadline_seconds=2000, batch="fixture")
 
-    def test_eight_separate_one_l40_jobs_share_the_pool(self):
+    def test_eight_separate_one_gpu_jobs_share_the_pool(self):
         jobs = build_jobs(**self.args)
         self.assertEqual(len(jobs), 8)
         self.assertEqual(len({job["metadata"]["name"] for job in jobs}), 8)
@@ -22,7 +22,7 @@ class Pilot2JobTests(unittest.TestCase):
             self.assertEqual(job["spec"]["backoffLimit"], 3)
             pod = job["spec"]["template"]["spec"]
             container = pod["containers"][0]
-            self.assertEqual(pod["nodeSelector"]["nvidia.com/gpu.product"], "NVIDIA-L40")
+            self.assertIn("nvidia.com/gpu.memory", str(pod["affinity"]))
             self.assertEqual(container["resources"]["requests"], container["resources"]["limits"])
             self.assertEqual(container["resources"]["requests"]["nvidia.com/gpu"], 1)
             self.assertEqual(container["resources"]["requests"]["memory"], "64Gi")
