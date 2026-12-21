@@ -155,3 +155,11 @@ def test_five_assay_serial_matches_parallel(tmp_path, monkeypatch):
     serial = _five_assay(tmp_path, "serial", 1, monkeypatch)
     assert len(serial[0]) == 50
     assert _five_assay(tmp_path, "parallel", 4, monkeypatch) == serial
+
+
+def test_shards_cover_every_group_once():
+    for count, shards in parallel.SHARDS.items():
+        assert len(shards) == count
+        assert sorted(g for shard in shards for g in shard) == list(range(10))
+    groups = list(range(10))
+    assert parallel.partition(groups, 5) == [groups[i::5] for i in range(5)]

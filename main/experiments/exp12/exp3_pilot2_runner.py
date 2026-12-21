@@ -1,9 +1,11 @@
 """Run isolated Pilot 2 branches from an already verified and restored parent."""
 import fcntl
 import hashlib
+import copy
 import io
 import json
 import os
+import pickle
 import random
 from contextlib import contextmanager, ExitStack
 from pathlib import Path
@@ -99,12 +101,24 @@ class Branch:
         if not 0 <= self.interactions <= self.raw <= horizon or self.ticks < 0:
             raise ValueError("invalid Pilot 2 counters")
         self.schedule = ActorUpdateSchedule.from_state_dict(state["schedule"])
-        _restore_models(self.sac, state["models"])
+        if "models" in state:  # a shared warmup state never carries critic-sized models
+            _restore_models(self.sac, state["models"])
         self.sac._rng = jnp.asarray(state["jax_rng"])
         if hasattr(self.agent, "obs_rms"):
             self.agent.obs_rms = state["obs_rms"]
         with self.random_state():
             restore_env(self.env, state["env"])
+
+    def warmup_key(self):
+        # Everything that determines pre-update collection. Models are excluded:
+        # nothing updates them before the replay minimum, and critics differ by size.
+        actor = flax.serialization.to_bytes(self.sac.actor.params)
+        return hashlib.sha256(pickle.dumps((
+            self.seed, self.observation.tobytes(), self.numpy_rng, self.python_rng,
+            np.asarray(self.sac._rng).tobytes(), actor, self.schedule.state_dict(),
+            pickle.dumps(getattr(self.agent, "obs_rms", None)),
+            pickle.dumps(env_restore_state(self.env)), self.replay._min_length,
+            self.replay._max_length))).hexdigest()
 
     def snapshot(self):
         models = {}
@@ -212,6 +226,24 @@ def _check_calibration(path, first, identical):
         atomic_write_bytes(path, out.getvalue())
 
 
+WARMUP_CACHE = "warmup_cache.pkl"
+
+
+def _load_warmup(path, branches, horizon):
+    """Adopt another group's identical pre-update collection, or return None."""
+    if os.getenv("PILOT2_WARMUP_CACHE", "1") != "1" or not path.exists():
+        return None
+    data = path.read_bytes()
+    cache = pickle.loads(data)
+    if any(branch.warmup_key() != cache["key"] for branch in branches):
+        print("WARMUP_CACHE_MISMATCH", path, flush=True)
+        return None
+    for branch in branches:
+        # Each branch gets private copies of replay, statistics and environment state.
+        branch.restore(pickle.loads(data)["state"], horizon)
+    return cache["rows"]
+
+
 def _group_list():
     groups = [[branch] for branch in BRANCHES if branch[3] != "matched"]
     for mode in ("learning", "frozen"):
@@ -295,10 +327,29 @@ def run_parent(reference, binding, output, *, wandb_entity,
                     branch.prefix = prefix
                 stack.callback(branch.env.close)
                 branches.append(branch)
+            fresh = previous is None
             del previous
             kl_caches = [{} for _ in branches]
             control_obs = control_hash = None
             rows = []
+            cache_path = Path(output) / WARMUP_CACHE
+            warm_rows = None
+            if fresh:
+                key = branches[0].warmup_key()
+                shared = _load_warmup(cache_path, branches, horizon)
+                if shared is None and os.getenv("PILOT2_WARMUP_CACHE", "1") == "1":
+                    warm_rows = []  # this group produces the shared warmup
+                for base in shared or ():
+                    for branch, spec, name in zip(branches, group, names):
+                        row = dict(copy.deepcopy(base), branch=name)
+                        if pilot == "B" and row["raw_steps"] % FROZEN_GRADIENT_INTERVAL == 0:
+                            row["gradients"] = gradient_diagnostics(
+                                trainer._sac_agent.actor, trainer._sac_agent.temperature, saved,
+                                diagnostic_observations, diagnostic_key, branch.sac._cfg.critic_use_cdq,
+                                checkpoint_cache=gradient_cache,
+                                own_critic=branch.sac.critic if mode == "learning" else None,
+                                own_size=spec[1])
+                        rows.append(row)
             while any(b.raw < horizon for b in branches):
                 counts, records = [], []
                 for branch in branches:
@@ -335,6 +386,19 @@ def run_parent(reference, binding, output, *, wandb_entity,
                             checkpoint_cache=gradient_cache,
                             own_critic=branch.sac.critic if mode == "learning" else None, own_size=spec[1])
                     rows.append(row)
+                if warm_rows is not None:
+                    warm_rows.append({k: copy.deepcopy(v) for k, v in records[0].items()
+                                      if k not in ("branch", "gradients")})
+                    lead = branches[0]
+                    if counts[0] or lead.raw >= horizon:
+                        warm_rows = None
+                    elif len(lead.replay) == lead.replay._min_length - 1:
+                        # The next transition reaches the replay minimum and the first update.
+                        state = {k: v for k, v in lead.snapshot().items() if k != "models"}
+                        if not cache_path.exists():
+                            atomic_write_bytes(cache_path, pickle.dumps(
+                                dict(key=key, state=state, rows=warm_rows), protocol=5))
+                        warm_rows = None
                 done = all(b.raw == horizon for b in branches)
                 stopping = checkpoint_requested()
                 if done or stopping or branches[0].interactions % save_every == 0:

@@ -13,14 +13,20 @@ from types import SimpleNamespace
 import cloudpickle
 
 
+# Minimax shards over historical per-group spans (dog, humanoid, key; round 5).
+# Group order is _group_list(). Results never depend on the sharding.
+SHARDS = {
+    2: ((0, 3, 4, 7, 8), (1, 2, 5, 6, 9)),
+    3: ((0, 6, 9), (1, 2, 4, 7), (3, 5, 8)),
+    4: ((0, 1, 6), (2, 3), (4, 5, 8), (7, 9)),
+}
+
+
 def partition(groups, count):
     if not 1 <= count <= len(groups):
         raise ValueError("invalid group process count")
-    if count == 4:
-        return [
-            [groups[i] for i in shard]
-            for shard in ((0, 1, 4), (2, 3, 5), (6, 8), (7, 9))
-        ]
+    if count in SHARDS and len(groups) == 10:
+        return [[groups[i] for i in shard] for shard in SHARDS[count]]
     return [groups[i::count] for i in range(count)]
 
 
