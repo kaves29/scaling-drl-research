@@ -398,3 +398,171 @@ interruption modes. Two Orbax restore warnings reported sharding metadata
 fallback. Formula digests also matched the archived round 2 A2 receipts for
 every environment (branch, normalized critic and shadow state). No
 full-size GPU numerical equivalence or parallel production resume claim.
+
+## Round 4, 2026-12-21
+
+[CPU receipts and historical audit](exp3_pilot2_round4.json). Code at
+04f0b94a, based on 1ced1548. The CPU suite passed 63 tests and 14 subtests
+with two Orbax restore warnings. Writer compatibility passed. This candidate
+is unqualified on GPUs. No new cluster job or push.
+
+### Controlled KL failure and scope
+
+The owner authorized temporary CPU staging of the historical seed-1 small
+humanoid agent bundle, observation statistics and checkpoint-1 calibration
+only. The frozen agent came from reference/state/step_000000000_77944a11.
+The temporary copy was removed. Orbax needed a CPU mapping for cuda:0.
+Normalize the 256 by 67 calibration matrix with the frozen parent statistics.
+The normalizer digest was 3c8f9e06a21c4c753536fc79a3de2bc0c240f3c7a45e9006897b8e3ca2509ced.
+For the controlled matched stress test add 3e-9 and .001 respectively to
+each float32 actor parameter. These are constructed proposals using the real
+actor. The original optimizer proposals and failed trial scalars were absent
+from the journals.
+
+| Measured CPU value | Before | After |
+|---|---:|---:|
+| Smaller proposed KL | 1.4920967573e-8 | same |
+| Larger proposed KL | .02677948028 | same |
+| Zero fraction | 0 | 0 |
+| Bisection 11, scale 1/2048 | 7.6392268511e-8 | same |
+| Bisection 12, scale 1/4096 | -3.3035732372e-8 | 1.6300803409e-9 |
+| Applied scales | both 0, invalid_kl | 1 and 1/4096 |
+
+No NaN or infinity occurred. The trace and log-determinant terms lose
+precision when two diagonal Gaussian policies almost agree. The regular
+.003 cap on the larger proposal alone succeeded on CPU. This establishes
+a concrete failure mechanism, without establishing the exact historical
+failure step for A or C. In particular the stress-test target is smaller
+than the positive historical proposals. Inspect GPU fraction diagnostics.
+
+Only negative estimates within one float32 epsilon per action coordinate
+are re-evaluated from the same Gaussian statistics. For t equal to twice
+the log scale ratio the variance term is expm1(t) minus t. Use float64 on
+the host for this verification and retain float32 parameters and updates.
+No clamping. Original validity checks, cap, search budget and matching
+tolerance remain. A verified positive result can change a formerly skipped
+update. Historical controlled comparisons, matched pairs, learning outcomes
+and downstream returns involving those rows need requalification. This does
+not invalidate stock-only records or independent parent critic records.
+
+Historical Myo key audit used all available A/C JSONL files under the
+seed-1 checkpoint-1 directories of the two reference regimes. The ninth
+group was incomplete. Of 88,020 actor-side entries, 100 were zero and
+explicitly skipped for match_tolerance, none invalid, 78,212 partially
+scaled and 9,708 full. The receipt's tiny bin is a textual 0.0... scale
+with additional digits. Counts are file-level, without reconstructing
+committed segment membership. No pen production directory was available.
+Each new LATEST.json stores cumulative health and a hardware sample.
+Any invalid update flags the group and prints a warning. This threshold
+is zero. A legitimate tolerance skip is counted separately.
+
+### Isolation, resources and reproduction
+
+Default serial. --parallel-branches requests four processes, including
+the parent as one shard, with groups [0,1,4], [2,3,5], [6,8], [7,9].
+Other counts use round-robin whole groups. Only local trusted children
+read a private temporary cloudpickle snapshot. It excludes parent replay,
+loggers and environments. Children have separate JAX contexts. Pair members
+share a journal. Calibration initialization and group writes use file locks.
+The parent verifies all committed groups in canonical order and handles
+W&B publication. Group identity excludes execution count. A stop reaches
+children through an event, with SIGTERM and parent-loss checks. Children
+check at interaction boundaries. The supervisor permits up to 840 seconds
+for child joins under a 900-second grace. This is a timeout policy, not
+a measured worst-case GPU flush bound. A blocked device or publication
+can still exceed the grace. Recovery starts from the last committed pointer.
+CPU tests abruptly exited a child after a mid-group save, restarted from
+two to three processes, and separately resumed a coordinated stop serially.
+The application does not resume historical source bindings across commits.
+
+Use a 7% reserve and 8,488 MiB per active context (owner's 8.9 decimal GB
+parent measurement used as a child proxy, not a measured child peak).
+The allocator fraction is .93 divided by actual contexts. Preallocation
+is disabled. These settings cannot enforce aggregate VRAM usage. Allow
+six CPU cores per requested parent. At 46,000 / 32,000 / 24,000 MiB
+with caps 4 / 3 / 2, default parallel selection is one parent with 4 / 3 / 2
+processes respectively. Serial selection retains 4 / 3 / 2 if CPU permits.
+This trades parent throughput for latency. Inventory covers visible cards,
+budgets against the smallest and uses the JAX default device. This launch
+recipe requests one GPU per pod. It does not load-balance additional GPUs.
+Use a trusted shared cache directory writable by the runtime user.
+
+Replace the external launcher's inline Python worker-count override with
+the following invocation from main in a clean source checkout. Supply the
+launcher variables including the full pinned SHA and a fresh pool root.
+Use the existing unprivileged execution wrapper. Remove --parallel-branches
+for serial. No submission is implied.
+
+    export EXP12_JAX_CACHE_ROOT="$BASE/jax-cache"
+    "$P" -m infra.nrp.exp3_pilot2_unified_pool \
+      --parent-manifest "$MANIFEST" --manifest-sha256 "$SHA" \
+      --source-commit "$COMMIT" --pool "$BASE/pool" --wandb-entity "$ENTITY" \
+      --work-seconds "$WORK" --checkpoint-grace-seconds 900 \
+      --cpu-count "$CPU" --workers-per-gpu "$N" --parallel-branches --branch-processes 4
+
+For one separately authorized spot comparison, use a new output directory
+outside the checkout. This runs one real checkpoint twice, sequentially.
+It can take hours. It does not shorten the scientific horizon.
+
+    "$P" -m infra.nrp.exp3_pilot2_spot "$MANIFEST" "$SHA" humanoid-run small \
+      "$BASE/spot-humanoid" --seed 1 --paired --branch-processes 4 --cpu-count "$CPU"
+
+Check both receipt files for health, original negative examples, first invalid
+scalars, child diagnostics and sampled GPU memory and utilization. One-second
+device-level samples may miss peaks and include other GPU users. The serial
+trial runs first and can prime the cache. Compare inclusive first calls
+separately. Do not treat this order as a controlled GPU speed comparison.
+
+### CPU measurement and projection limits
+
+Run the CPU profiler with PILOT2_PROCESSES=1 and 4. Use --sustained dog-run
+for 256 raw steps. The short fixtures matched round 3 for every environment
+on all four hashes (branches, normalized critic stream, held-out and training
+state). Short serial/four-process seconds per checkpoint were 1.90/5.39,
+2.37/6.18, 1.88/5.73 and 1.84/5.72 in humanoid, dog, key, pen order.
+The sustained dog two-checkpoint time was 24.283/19.933 s including spawn,
+with identical hashes. Child timers do not contribute to parent inner-phase
+counters. All experiments used CPU. The measured ratio 0.821 is not a GPU
+measurement. A double-buffered device_put plus delayed scalar readback
+prototype took 25.033 s with identical hashes. It was discarded.
+
+Mapping two independent SAC proposals with vmap changed bytes in 66/74/73/75
+output leaves summed over both members. The receipt records leaf counts and
+serial/mapped microseconds per pair. No vmap path is enabled. MuJoCo 3.6
+rollout with four threads matched every full-physics state on ten fixed
+128-step control sequences per environment. Dog took 131.6 versus 40.0 ms.
+Policy feedback, wrappers and resets are missing. Do not substitute this
+open-loop kernel for the closed-loop assay.
+
+**Illustrative hours only.** Anchor dog at the earlier optimistic 46.6 h.
+Keep the observed 23.5-minute inter-assay gap for each checkpoint and apply
+the measured sustained dog ratio to the remainder. For humanoid, use an
+active-control scenario by replacing 150.9 historical A/C minutes with
+60.0 times the dog A/C-to-stock ratio (514.7/68.2). Scale the old 17.2 h
+midpoint by that revised span divided by 266.3. For key scale dog by the
+ratio of mean measured A post-fill times, 74.76/78.41. Pen has no anchor.
+Use the prior 17.3 h and the key scenario as two sensitivity cases. For
+non-dog tasks assume 18 minutes of fixed work per checkpoint.
+
+| Environment | Serial h | Parallel h |
+|---|---:|---:|
+| Humanoid, active-control scenario | 36.7 | 31.0 |
+| Dog | 46.6 | 39.3 |
+| Myo key | 44.4 | 37.3 |
+| Myo pen, two cases | 17.3 / 44.4 | 15.0 / 37.3 |
+
+These scenarios are not confidence intervals or booking guarantees. The
+round 3 conservative dog case of 87.5 h would still take about 72.9 h.
+At 39.3 h, preserving 5.875 fixed hours leaves 9.125 hours for 33.4 hours
+of branch work, requiring another 3.66x. Five assays give about 17.0 h,
+four about 14.8 h, assuming all critic updates remain and equal assay cost.
+Both sacrifice temporal coverage. No assay, checkpoint, matching or
+trajectory changes were implemented.
+
+Sources checked 2026-12-21. [TFP 0.24 multivariate KL](https://github.com/tensorflow/probability/blob/v0.24.0/tensorflow_probability/python/distributions/mvn_linear_operator.py)
+informed the cancellation analysis. [JAX allocation](https://docs.jax.dev/en/latest/gpu_memory_allocation.html)
+and [cache](https://docs.jax.dev/en/latest/persistent_compilation_cache.html)
+informed the allocator and cache settings. [MuJoCo rollout](https://mujoco.readthedocs.io/en/stable/python.html)
+and [dm_control humanoid](https://github.com/google-deepmind/dm_control/blob/main/dm_control/suite/humanoid.py)
+informed the physics boundary. [Flax](https://flax.readthedocs.io/en/latest/migrating/pytorch_to_jax_flax.html)
+and [SimBa](https://github.com/SonyResearch/simba) informed the model comparison.
