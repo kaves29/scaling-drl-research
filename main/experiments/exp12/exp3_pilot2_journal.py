@@ -20,17 +20,33 @@ def _sync_directory(path):
         os.close(descriptor)
 
 
+class _HashingWriter:
+    """Hash the exact append-only bytes accepted by the temporary file."""
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.digest = hashlib.sha256()
+
+    def write(self, data):
+        n = self.stream.write(data)
+        if n != memoryview(data).nbytes:
+            raise OSError("short journal write")
+        self.digest.update(data)
+        return n
+
+
 def _publish(directory, writer, suffix):
     with tempfile.NamedTemporaryFile(dir=directory, delete=False) as stream:
         temporary = Path(stream.name)
         try:
-            writer(stream)
+            sink = _HashingWriter(stream)
+            writer(sink)
             stream.flush()
             os.fsync(stream.fileno())
         except BaseException:
             temporary.unlink()
             raise
-    digest = _digest(temporary)
+    digest = sink.digest.hexdigest()
     os.replace(temporary, directory / (digest + suffix))
     return digest
 
