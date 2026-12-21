@@ -59,12 +59,13 @@ def checkpoint_markers(directory, parent, index, pool_binding):
             raise ValueError("checkpoint branches have different parent state")
         journal = BranchJournal(pointer.parent, binding)
         state = journal.restore()
-        if not state or not state["complete"] or any(b["raw"] != binding["horizon"] for b in state["branches"]):
+        if not state or not state["complete"] or max(b["raw"] for b in state["branches"]) != binding["horizon"]:
             raise ValueError("incomplete checkpoint branch")
         for row in journal.rows():
             if "return_marker" not in row:
                 continue
-            raw = row["raw_steps"]
+            # A matched member that ends short of the horizon reports its final marker there.
+            raw = binding["horizon"] if row.get("pair_end") else row["raw_steps"]
             branch = row["branch"]
             if raw not in values or branch in values[raw]:
                 raise ValueError("unexpected or duplicated return marker")

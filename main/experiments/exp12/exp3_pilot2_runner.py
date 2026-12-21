@@ -17,7 +17,7 @@ import numpy as np
 
 from experiments.exp12.envs import env_restore_state, restore_env
 from experiments.exp12.exp3_pilot2_design import (
-    BRANCHES, CHECKPOINT_UPDATES, FROZEN_GRADIENT_INTERVAL, RAW_STEPS, RETURN_MARKERS,
+    BRANCHES, CHECKPOINT_UPDATES, FROZEN_GRADIENT_INTERVAL, MATCHED_PAIR_END, RAW_STEPS, RETURN_MARKERS,
 )
 from experiments.exp12.exp3_pilot2_journal import BranchJournal
 from experiments.exp12.exp3_pilot2_unified_contract import UNIFIED_PROTOCOLS
@@ -294,7 +294,8 @@ def run_parent(reference, binding, output, *, wandb_entity,
     branch_training = dict(replay="new_branch_transitions_only", collection="stochastic_parent_actor",
                            warmup_transitions=int(reference.cfg.buffer.min_length),
                            updates_per_interaction=float(reference.cfg.updates_per_interaction_step),
-                           temperature="source_sac_update", normalization="source_agent_wrapper")
+                           temperature="source_sac_update", normalization="source_agent_wrapper",
+                           matched_pair_end=MATCHED_PAIR_END)
     binding = dict(binding, horizon=horizon, settings=branch_training, code_sha256=code_hashes,
                    heldout_diagnostic_sha256=diagnostic_hash,
                    heldout_diagnostic_shape=list(obs.shape), heldout_diagnostic_dtype=str(obs.dtype),
@@ -311,7 +312,7 @@ def run_parent(reference, binding, output, *, wandb_entity,
         pilot, _, mode, rule = group[0]
         previous = journal.restore()
         if previous and previous["complete"]:
-            if any(state["raw"] != horizon for state in previous["branches"]):
+            if max(state["raw"] for state in previous["branches"]) != horizon:
                 raise ValueError("completed branch ended before its horizon")
             if wandb_entity is not None:
                 publish_group(journal, wandb_entity)
@@ -350,11 +351,10 @@ def run_parent(reference, binding, output, *, wandb_entity,
                                 own_critic=branch.sac.critic if mode == "learning" else None,
                                 own_size=spec[1])
                         rows.append(row)
-            while any(b.raw < horizon for b in branches):
+            # MATCHED_PAIR_END; dog-run and humanoid-run pairs always reach the horizon together.
+            while all(b.raw < horizon for b in branches):
                 counts, records = [], []
                 for branch in branches:
-                    if branch.raw >= horizon:
-                        raise ValueError("matched branch interaction schedules diverged at horizon")
                     interval = (branch.raw // FROZEN_GRADIENT_INTERVAL + 1) * FROZEN_GRADIENT_INTERVAL
                     row, count = branch.collect(min(interval, horizon))
                     counts.append(count)
@@ -374,7 +374,10 @@ def run_parent(reference, binding, output, *, wandb_entity,
                         row["updates"].append(dict(update, tick=branch.ticks, calibration_sha256=control_hash))
                 for branch, spec, name, row in zip(branches, group, names, records):
                     row["branch"] = name
-                    if branch.raw in RETURN_MARKERS:
+                    pair_end = len(branches) > 1 and any(b.raw >= horizon for b in branches)
+                    if pair_end and branch.raw < horizon:
+                        row["pair_end"] = True
+                    if branch.raw in RETURN_MARKERS or row.get("pair_end"):
                         row["return_marker"] = dict(completed_episodes=len(branch.episodes),
                                                     mean_episode_return=float(np.mean(branch.episodes))
                                                     if branch.episodes else None,
@@ -399,7 +402,7 @@ def run_parent(reference, binding, output, *, wandb_entity,
                             atomic_write_bytes(cache_path, pickle.dumps(
                                 dict(key=key, state=state, rows=warm_rows), protocol=5))
                         warm_rows = None
-                done = all(b.raw == horizon for b in branches)
+                done = any(b.raw == horizon for b in branches)
                 stopping = checkpoint_requested()
                 if done or stopping or branches[0].interactions % save_every == 0:
                     if done and binding.get("protocol") in UNIFIED_PROTOCOLS:
