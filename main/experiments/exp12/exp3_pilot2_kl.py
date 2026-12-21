@@ -1,6 +1,7 @@
 """Reuse the SAC actor's traced KL equations without fusing through roundoff boundaries."""
 from functools import lru_cache
 
+import numpy as np
 import jax
 import jax.numpy as jnp
 
@@ -91,6 +92,22 @@ _scale = jax.jit(lambda f, d: jax.tree.map(lambda v: f * v, d))
 _add = jax.jit(lambda a, d: jax.tree.map(jnp.add, a, d))
 
 
+def _verify_negative(value, old, candidate):
+    """Re-evaluate cancellation-sized errors, never clip or relax the KL gate."""
+    if len(old) != 3 or not -np.finfo(np.float32).eps * old[0].shape[-1] <= value < 0:
+        return value
+    mu, sigma, new_mu, new_sigma = (
+        np.asarray(x, dtype=np.float64) for x in (*old[:2], *candidate[:2])
+    )
+    if not (np.all(sigma > 0) and np.all(new_sigma > 0)):
+        return value
+    # KL per dimension = (exp(t) - 1 - t + standardized shift²)/2.
+    with np.errstate(all="ignore"):
+        t = 2 * (np.log(sigma) - np.log(new_sigma))
+        shift = (new_mu - mu) / new_sigma
+        return float(0.5 * np.mean(np.sum(np.expm1(t) - t + shift**2, axis=-1)))
+
+
 def staged_kl(original, proposal, observations, reuse=None):
     leaves, tree = jax.tree.flatten((original.params, observations))
     with jax.default_matmul_precision("highest"):
@@ -116,7 +133,8 @@ def staged_kl(original, proposal, observations, reuse=None):
             value, *candidate = distance(params, observations, old)
             if reuse is not None and fraction == 1.0:
                 reuse.update(actor=proposal, obs=observations, distribution=candidate)
-            return float(value)
+            scalar = float(value)
+            return _verify_negative(scalar, old, candidate) if scalar < 0 else scalar
 
     return evaluate
 

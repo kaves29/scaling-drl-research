@@ -92,3 +92,13 @@ def test_kl_version_fallback(monkeypatch):
         test_real_shape_kl(83, 39)
     finally:
         _program.cache_clear()
+
+
+def test_humanoid_negative_refinement_recomputed_without_clamping():
+    network = SACActor("residual", 1, 8, 21, jnp.float32)
+    x = jax.random.normal(jax.random.PRNGKey(4), (256, 67))
+    params = network.init(jax.random.PRNGKey(1), x)["params"]
+    old = SimpleNamespace(params=params, network_def=network, apply=network.apply)
+    new = SimpleNamespace(params=jax.tree.map(lambda v: v + 34 * 1e-7, params))
+    assert kl_evaluator(old, new, x)(1 / 4096) < 0
+    assert 0 < staged_kl(old, new, x)(1 / 4096) < 1e-7
