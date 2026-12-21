@@ -566,3 +566,190 @@ informed the allocator and cache settings. [MuJoCo rollout](https://mujoco.readt
 and [dm_control humanoid](https://github.com/google-deepmind/dm_control/blob/main/dm_control/suite/humanoid.py)
 informed the physics boundary. [Flax](https://flax.readthedocs.io/en/latest/migrating/pytorch_to_jax_flax.html)
 and [SimBa](https://github.com/SonyResearch/simba) informed the model comparison.
+
+## Round 5, 2026-12-21
+
+[CPU receipts](exp3_pilot2_round5.json). Base ca75f252. No GPU run, cluster
+job or push. All timings are CPU wall seconds on a laptop (JAX 0.4.34,
+NumPy 1.26.4, MuJoCo 3.6.0) unless labelled otherwise. CPU-to-GPU transfer
+is an assumption, not a measurement.
+
+### Five-assay protocol
+
+Owner decision 2026-12-21: each parent keeps all 15 critic-training
+positions and runs the 12-branch assay at five of them. The protocol is
+`exp3-pilot2-unified-v2-5assay` and is the default for new pools.
+`exp3-pilot2-unified-v1` (15 assays) stays selectable with `--protocol`.
+
+Rule, fixed before any v2 run and without looking at results: include the
+first and last positions and place the others symmetrically at the
+quartiles of positions 1 to 15, rounding half away from the midpoint:
+8 + round(3.5 k) for k = -2..2. Positions **1, 4, 8, 12, 15** (critic
+updates 66,001; 264,001; 528,002; 792,002; 990,002; fractions 1/15, 4/15,
+8/15, 12/15, 1). Gaps are 3, 4, 4, 3 positions. The schedule is the single
+constant `ASSAY_POSITIONS` in `experiments/exp12/exp3_pilot2_unified_contract.py`;
+`test_assay_schedule_is_frozen` fails if the count or positions change.
+
+At a critic-only position the runner trains to the position, records it as
+completed with one durable save and prints `CHECKPOINT_CRITIC_ONLY`. It
+binds no assay input. `evaluation_step` rejects an assay binding at a
+critic-only position. The protocol is carried by the pool binding
+(`POOL.json` and `DONE.json`), the parent `extra_state` (v2 only, so v1
+state stays byte-compatible), every branch journal binding and the W&B
+run ID (v1 IDs unchanged). A restart under another protocol fails. The
+aggregator reads the pool protocol and requires exactly its assay
+directories. The spot script takes `--protocol` and `--position`.
+
+Evidence (`tests/test_exp3_pilot2_unified_integration.py`, real 15-position
+contract on the tiny fixture): v1 and v2 give identical critic (shadow)
+records, final training fingerprint and training fingerprints at all 15
+positions, and identical branch rows at the five shared positions. A
+deliberate change to the critic-only path fails the test. An interrupted
+v2 run (stopped at critic-only position 2, then inside the position-8
+assay) equals an uninterrupted v2 run with per-interaction saves. Serial
+and four-process v2 give identical rows, critic records and state on the
+real humanoid simulator (`test_five_assay_serial_matches_parallel`).
+
+### Per-assay CPU phases
+
+Fixture: real simulators, two assay positions, 256 raw steps per branch,
+replay minimum 64 transitions (the production 1:2 warmup-to-branch ratio),
+width-8 actor. Seconds per assay position (two-position mean, so the first
+includes compilation). Measured, one trial per cell. Update rows include
+their KL search; "of which KL" is the KL part across all rules.
+
+| Phase, CPU s per assay | Humanoid | Dog | Key | Pen (A/B only) |
+|---|---:|---:|---:|---:|
+| Replay warmup, before cache | 0.49 | 0.98 | 1.28 | n/a |
+| Replay warmup, shared cache | 0.08 | 0.13 | 0.16 | 0.10 |
+| Capped A updates | 3.62 | 3.61 | 3.64 | 3.87 |
+| Matched C updates | 1.33 | 1.34 | 1.35 | n/a |
+| Stock B updates | 0.30 | 0.32 | 0.32 | 0.34 |
+| of which KL search | 3.64 | 3.69 | 3.72 | 2.75 |
+| Post-warmup collection | 0.48 | 0.99 | 1.21 | 0.53 |
+| Gradient diagnostics | 0.18 | 0.16 | 0.17 | n/a |
+| Critic training per position | 0.20 | 0.17 | 0.18 | 0.21 |
+| Checkpoint writes (parent + journal) | 0.18 | 0.20 | 0.17 | n/a |
+| Position total, before cache | 7.69 | 9.54 | 9.34 | n/a |
+| Position total, shared cache | 7.24 | 8.82 | 8.02 | n/a |
+
+Pen matched pairs stop before completion at every tried horizon (see the
+final pass), so pen ran the eight single-branch groups only. Branch,
+critic and state digests were identical before and after the cache.
+
+### Speed changes and their effect
+
+| Change | Result-identical evidence | Measured CPU effect | Kept |
+|---|---|---|---|
+| Shared pre-update warmup (`warmup_cache.pkl`, `PILOT2_WARMUP_CACHE=0` disables) | Rows and full canonical final branch state equal in all four environments and across four processes; nine adoptions per assay | Position total -6% humanoid, -8% dog, -14% key | Yes |
+| Cost-balanced shards for 2, 3, 4 processes | Group identity excludes sharding; serial = parallel tests | Estimated bound dog 3.37x to 3.43x, humanoid 3.42x to 3.79x (4 processes); dog 2.16x to 2.93x (3) | Yes |
+| Persistent compile cache in children (already configured in production with `EXP12_JAX_CACHE_ROOT`) | Cache reuses identical executables | Child run 8.0-8.9 s to 5.7-6.4 s per assay; dog fixture 1.22x to 1.30x | Already default |
+| Persistent worker processes across assays | Not built | Saves about 2.1 s spawn and import per child per assay (measured); negligible against hour-long assays | No |
+| Shared read-only replay for children | Not built | Children never receive the parent replay; branch replay is private | No |
+
+Historical replay warmup (51.5 / 71.0 min per group, humanoid / dog) was
+dominated by the old 100-interaction journal cadence: large-critic groups
+took three to four times as long as small-critic groups before their first
+update, and the main size-dependent pre-update work is model
+serialization in each of the 48 snapshots (estimate from round 3 segment
+times; per-save costs were not logged). Round 1 moved unified
+snapshots to every 1,000 interactions. The remaining warmup is identical
+across all groups of an assay (same seed, actor, key, statistics and
+simulator; no model update before the replay minimum), so it is now
+collected once per process and shared.
+
+**Why integrated parallelism gave 1.22x against 1.58x isolated.** Measured
+on the dog fixture: each child needs 2.0 to 2.2 s to start Python and import
+JAX, then compiles its programs again in every assay (child run 8.0-8.9 s
+against 4.5 s for the warm parent shard of the same size). The isolated
+prototype started once for two positions. With the production compile
+cache, children took 4.5-6.4 s and the fixture reached 1.30x (serial 22.6 s,
+four processes 17.4 s; per-assay wall 10.2 s against 7.5 s, 1.37x). The
+remaining overhead is fixed per assay, a few seconds, so it disappears
+against hour-long production assays. Without it the fixture's steady
+state is about 2.4x (serial assay wall over the warm parent shard time;
+estimated). GPU contention between four processes is unmeasured.
+
+Results-changing ideas, not implemented:
+
+| Idea | What changes | Possible speed-up | Risk |
+|---|---|---|---|
+| Interaction-based horizon for matched pairs (fixes the myo defect below) | Pair horizon unit; 20,000 raw-step marker semantics | Lets myo C groups finish | Owner must define the endpoint |
+| float64 KL for tiny matched targets | KL values and accept/reject decisions near 1e-8 | None (correctness) | Changes matched scales |
+| XLA command buffers (CUDA graphs), [openxla.org/xla/command_buffer_tutorial](https://openxla.org/xla/command_buffer_tutorial), checked 2026-12-21 | Kernel launch path; kernels should be identical | Unknown; targets many small kernels | Needs GPU parity test; JAX 0.4.34 defaults unverified |
+| CUDA MPS for several processes per GPU, [docs.okd.io NVIDIA GPU architecture](https://docs.okd.io/4.16/hardware_accelerators/nvidia-gpu-architecture.html), checked 2026-12-21 | Node-level GPU sharing | Unknown | Needs cluster admin; a fault affects all clients |
+| Fewer bisection steps, shorter branches, fewer caps | Scientific protocol | 1.3x to 1.7x (round 3) | Protocol change |
+
+Sources rechecked 2026-12-21: [JAX GPU memory allocation](https://docs.jax.dev/en/latest/gpu_memory_allocation.html),
+[JAX persistent cache](https://docs.jax.dev/en/latest/persistent_compilation_cache.html),
+[JAX issue 15926 on memory fraction](https://github.com/jax-ml/jax/issues/15926)
+and [NVIDIA JAX toolbox GPU performance notes](https://docs.nvidia.com/jax-toolbox/performance-profiling/gpu-performance).
+No new MuJoCo, TFP, Flax or SimBa item applies beyond the round 3 and 4
+screens.
+
+### Final pass findings
+
+| # | Finding | Evidence | Action |
+|---|---|---|---|
+| 1 | **Myo matched pairs can stop at the horizon.** A terminal sub-step gives a one-raw-step interaction. After the first update the two members act differently, their raw counts drift while interactions stay in lockstep, and the runner raises "matched branch interaction schedules diverged at horizon". Deterministic, so a resumed parent fails again. | Pen fixture: 63 one-step interactions, failure at horizons 128 to 256. Key fixture: 48 one-step interactions; it completed by chance. Hypothesis, not verified: this may explain why no complete myo checkpoint exists in the old pool. | Listed; `test_exp3_pilot2_matched_horizon.py` reproduces it. Owner decision needed before any myo launch. Dog and humanoid never terminate early. |
+| 2 | KL cancellation is corrected only for negative values. Positive values near 1e-8 carry the same float32 error, so matched targets at that size are decided by rounding noise (tolerance 1e-7 absolute). | Round 4 trace: 1.49e-8 target, -3.3e-8 raw error. | Listed (float64 KL changes results). |
+| 3 | Non-finite metrics stop a group at the journal write (`allow_nan=False`) without recording the value. | Code reading. | Listed; fail-closed. |
+| 4 | Any child death (including GPU out-of-memory) stops all workers in the pod; the job restarts and resumes from committed pointers. A repeatable OOM loops. | `run_parallel`, reshard test. | Listed; lower `--branch-processes` if it repeats. Per-child VRAM is still a parent-size proxy (8,488 MiB). |
+| 5 | A fixed pool path in `infra/nrp/exp3_pilot2_jobs.py` would hold a v1 `POOL.json`; binding a v2 pool there fails closed. | `bind_pool`. | Use a fresh pool directory. |
+| 6 | `JOB_COUNT` in the contract is unused; `exp3_pilot2_actor.kl_evaluator` is only a test reference. | grep. | Listed, kept. |
+| 7 | The integration, profiler and spot code assumed 15 assays or one protocol. | Fixed in this round. | Fixed with tests. |
+
+### Projected parent hours (estimated)
+
+Anchors are the round 4 serial 15-assay CPU-transferred hours. Fixed
+critic time is 15 positions times the measured historical L40 gap
+(23.5 min dog, 18 min others), kept for all 15 positions. Branch work per
+assay is (anchor - fixed) / 15, times five assays, times the measured CPU
+warmup-cache ratio (key used for pen; two-thirds of that benefit in
+parallel mode, where four groups produce a warmup). Parallel columns divide
+branch work by the measured CPU per-assay ratio (1.37x) or the derived
+steady-state ratio (2.4x).
+
+| Environment | Fixed critic h | Serial h | Parallel 1.37x h | Parallel 2.4x h | Fits 15-20 h |
+|---|---:|---:|---:|---:|---|
+| Humanoid, active control | 4.50 | 14.6 | 12.0 | 8.8 | Yes |
+| Dog | 5.88 | 18.4 | 15.3 | 11.2 | Yes, if the anchor holds |
+| Dog, round 3 conservative | 5.88 | 31.0 | 24.7 | 16.6 | Only at 2.4x |
+| Key | 4.50 | 15.9 | 13.3 | 9.5 | Time yes; blocked by finding 1 |
+| Pen, two cases | 4.50 | 8.2 / 15.9 | 7.3 / 13.3 | 6.1 / 9.5 | Time yes; blocked by finding 1 |
+
+What blocks a firm answer: no GPU measurement of any assay under the
+current code, unmeasured GPU contention with four processes, the dog
+anchor range, and the myo matched-pair defect.
+
+### Launch and spot commands (not run)
+
+From `main` in a clean checkout at the pinned commit, with a fresh pool
+directory:
+
+    export EXP12_JAX_CACHE_ROOT="$BASE/jax-cache"
+    "$P" -m infra.nrp.exp3_pilot2_unified_pool \
+      --parent-manifest "$MANIFEST" --manifest-sha256 "$SHA" \
+      --source-commit "$COMMIT" --pool "$BASE/pool-$COMMIT" --wandb-entity "$ENTITY" \
+      --work-seconds "$WORK" --checkpoint-grace-seconds 900 \
+      --protocol exp3-pilot2-unified-v2-5assay \
+      --cpu-count 24 --workers-per-gpu 1 --parallel-branches --branch-processes 4
+
+| Card | Recommended | Contexts x 8,488 MiB proxy | CPU |
+|---|---|---|---|
+| 46 GB (L40, A40, L40S) | 1 worker, 4 processes | 4 (33,952 of 42,780 MiB) | 24 |
+| 32 GB | 1 worker, 3 processes | 3 (25,464 of 29,760 MiB) | 18 |
+| 24 GB | 1 worker, 2 processes | 2 (16,976 of 22,320 MiB) | 12 |
+
+The resource layout clamps processes and workers to these values anyway.
+For more parents per GPU at lower per-parent speed, drop
+`--parallel-branches` and use `--workers-per-gpu` 4 / 3 / 2.
+
+One real assay position, serial then four processes, compared record by
+record, with peak GPU memory, mean GPU use and wall time in each receipt.
+Dog is the critical path. It takes hours (critic training to position 1
+plus two assays):
+
+    "$P" -m infra.nrp.exp3_pilot2_spot "$MANIFEST" "$SHA" dog-run small \
+      "$BASE/spot-dog-v2" --seed 1 --paired --branch-processes 4 --cpu-count 24 \
+      --protocol exp3-pilot2-unified-v2-5assay --position 1
