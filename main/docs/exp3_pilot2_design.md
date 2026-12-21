@@ -43,6 +43,8 @@ For each critic size and critic mode (frozen or learning), compare stock updates
 
 Match KL throughout training, not only on the first update. For each paired update, use common calibration observations and set the target to the smaller proposed KL. Scale only the larger proposal down. Use the same 12-refinement and tolerance rule as Pilot A. If either update is zero or invalid, skip both and preserve both optimizer states. Record proposals, target, accepted KL, scale, and skip reason.
 
+Amendment 2026-12-21 (`MATCHED_PAIR_END`): the two members advance in interaction and update lockstep, and the pair ends when its first member reaches the raw-step horizon. Myo tasks can terminate after the first repeated simulator step, so a member can end a few raw steps short; it records its final return marker on a `pair_end` row, which aggregation counts at the horizon. Dog-run and humanoid-run members always reach the horizon together.
+
 The branch constants currently define 12 conditions total because stock conditions are reused across pilots. The runner must verify reuse is state- and log-equivalent. Otherwise, execute separate branches and report the expanded count.
 
 ## W&B and files

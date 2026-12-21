@@ -633,8 +633,9 @@ their KL search; "of which KL" is the KL part across all rules.
 | Position total, before cache | 7.69 | 9.54 | 9.34 | n/a |
 | Position total, shared cache | 7.24 | 8.82 | 8.02 | n/a |
 
-Pen matched pairs stop before completion at every tried horizon (see the
-final pass), so pen ran the eight single-branch groups only. Branch,
+Before the matched-pair fix (finding 1), pen matched pairs stopped at every
+tried horizon, so this table has pen's eight single-branch groups only. After
+the fix the full pen fixture completes in 15.6 s for both positions (measured). Branch,
 critic and state digests were identical before and after the cache.
 
 ### Speed changes and their effect
@@ -674,7 +675,7 @@ Results-changing ideas, not implemented:
 
 | Idea | What changes | Possible speed-up | Risk |
 |---|---|---|---|
-| Interaction-based horizon for matched pairs (fixes the myo defect below) | Pair horizon unit; 20,000 raw-step marker semantics | Lets myo C groups finish | Owner must define the endpoint |
+| Fixed interaction horizon for matched pairs (alternative to the implemented `MATCHED_PAIR_END`) | Both members stop after RAW_STEPS / action repeat interactions; neither need reach 20,000 raw steps | None | Final marker below the raw horizon for both members |
 | float64 KL for tiny matched targets | KL values and accept/reject decisions near 1e-8 | None (correctness) | Changes matched scales |
 | XLA command buffers (CUDA graphs), [openxla.org/xla/command_buffer_tutorial](https://openxla.org/xla/command_buffer_tutorial), checked 2026-12-21 | Kernel launch path; kernels should be identical | Unknown; targets many small kernels | Needs GPU parity test; JAX 0.4.34 defaults unverified |
 | CUDA MPS for several processes per GPU, [docs.okd.io NVIDIA GPU architecture](https://docs.okd.io/4.16/hardware_accelerators/nvidia-gpu-architecture.html), checked 2026-12-21 | Node-level GPU sharing | Unknown | Needs cluster admin; a fault affects all clients |
@@ -691,7 +692,7 @@ screens.
 
 | # | Finding | Evidence | Action |
 |---|---|---|---|
-| 1 | **Myo matched pairs can stop at the horizon.** A terminal sub-step gives a one-raw-step interaction. After the first update the two members act differently, their raw counts drift while interactions stay in lockstep, and the runner raises "matched branch interaction schedules diverged at horizon". Deterministic, so a resumed parent fails again. | Pen fixture: 63 one-step interactions, failure at horizons 128 to 256. Key fixture: 48 one-step interactions; it completed by chance. Hypothesis, not verified: this may explain why no complete myo checkpoint exists in the old pool. | Listed; `test_exp3_pilot2_matched_horizon.py` reproduces it. Owner decision needed before any myo launch. Dog and humanoid never terminate early. |
+| 1 | **Myo matched pairs can stop at the horizon.** A terminal sub-step gives a one-raw-step interaction. After the first update the two members act differently, their raw counts drift while interactions stay in lockstep, and the runner raises "matched branch interaction schedules diverged at horizon". Deterministic, so a resumed parent fails again. | Pen fixture: 63 one-step interactions, failure at horizons 128 to 256. Key fixture: 48 one-step interactions; it completed by chance. Hypothesis, not verified: this may explain why no complete myo checkpoint exists in the old pool. | **Fixed in `351cbd64`.** `MATCHED_PAIR_END` (`exp3_pilot2_design.py`): the pair keeps interaction and update lockstep and ends when its first member reaches 20,000 raw steps. The other member keeps its shorter raw count and writes its final return marker on a `pair_end` row; the aggregator counts it at the horizon. Dog and humanoid pairs always reach the horizon together, so their records are unchanged (digests identical). `test_exp3_pilot2_matched_horizon.py`: pen and key pairs at horizons 160 to 256 and two seeds, resume inside a pair, serial equals four processes; 5 of its 6 tests fail on `09ccbb7c`. |
 | 2 | KL cancellation is corrected only for negative values. Positive values near 1e-8 carry the same float32 error, so matched targets at that size are decided by rounding noise (tolerance 1e-7 absolute). | Round 4 trace: 1.49e-8 target, -3.3e-8 raw error. | Listed (float64 KL changes results). |
 | 3 | Non-finite metrics stop a group at the journal write (`allow_nan=False`) without recording the value. | Code reading. | Listed; fail-closed. |
 | 4 | Any child death (including GPU out-of-memory) stops all workers in the pod; the job restarts and resumes from committed pointers. A repeatable OOM loops. | `run_parallel`, reshard test. | Listed; lower `--branch-processes` if it repeats. Per-child VRAM is still a parent-size proxy (8,488 MiB). |
@@ -715,12 +716,12 @@ steady-state ratio (2.4x).
 | Humanoid, active control | 4.50 | 14.6 | 12.0 | 8.8 | Yes |
 | Dog | 5.88 | 18.4 | 15.3 | 11.2 | Yes, if the anchor holds |
 | Dog, round 3 conservative | 5.88 | 31.0 | 24.7 | 16.6 | Only at 2.4x |
-| Key | 4.50 | 15.9 | 13.3 | 9.5 | Time yes; blocked by finding 1 |
-| Pen, two cases | 4.50 | 8.2 / 15.9 | 7.3 / 13.3 | 6.1 / 9.5 | Time yes; blocked by finding 1 |
+| Key | 4.50 | 15.9 | 13.3 | 9.5 | Yes |
+| Pen, two cases | 4.50 | 8.2 / 15.9 | 7.3 / 13.3 | 6.1 / 9.5 | Yes |
 
 What blocks a firm answer: no GPU measurement of any assay under the
-current code, unmeasured GPU contention with four processes, the dog
-anchor range, and the myo matched-pair defect.
+current code, unmeasured GPU contention with four processes, and the dog
+anchor range.
 
 ### Launch and spot commands (not run)
 
