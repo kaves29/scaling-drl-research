@@ -1,4 +1,4 @@
-"""One fresh Exp1 replay trajectory, interrupted at each of 15 Pilot 2 assays."""
+"""One fresh Exp1 replay trajectory with 15 critic positions and protocol-selected Pilot 2 assays."""
 import hashlib
 import json
 import os
@@ -7,11 +7,13 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from .exp3_pilot2_unified_contract import PROTOCOL, CHECKPOINT_COUNT, validate_progress
+from .exp3_pilot2_unified_contract import (
+    CHECKPOINT_COUNT, PROTOCOL_V1, UNIFIED_PROTOCOLS, assay_positions, validate_progress)
 
 COMPLETED = "exp3_pilot2_completed"
 PENDING = "exp3_pilot2_pending"
 LOG_BYTES = "exp3_pilot2_log_bytes"
+PROTOCOL_KEY = "exp3_pilot2_protocol"
 
 
 @contextmanager
@@ -60,7 +62,7 @@ def training_fingerprint(reference):
             hashlib.sha256(flax.serialization.to_bytes(state)).hexdigest())
 
 
-def evaluate_checkpoint(reference, state, output, source_commit, stop, wandb_entity):
+def evaluate_checkpoint(reference, state, output, source_commit, stop, wandb_entity, protocol):
     import numpy as np
     from .exp3_pilot2_parent import verified_parent_payload
     from .exp3_pilot2_runner import run_parent
@@ -69,7 +71,7 @@ def evaluate_checkpoint(reference, state, output, source_commit, stop, wandb_ent
     step = reference.trainer.update_step
     verified_parent_payload(state, reference.heldout_path, reference, source_commit,
                             expected_updates=step)
-    binding = dict(protocol=PROTOCOL, source_commit=source_commit, parent=reference.parent,
+    binding = dict(protocol=protocol, source_commit=source_commit, parent=reference.parent,
                    checkpoint_sha256=checkpoint_digest(state), heldout_sha256=reference.heldout_sha,
                    checkpoint_index=reference.checks.index(step) + 1,
                    offline_critic_updates=step, critic_update_budget=reference.update_budget,
@@ -94,9 +96,10 @@ def evaluate_checkpoint(reference, state, output, source_commit, stop, wandb_ent
     return done
 
 
-def run_longitudinal(reference, output, *, source_commit, stop, wandb_entity,
+def run_longitudinal(reference, output, *, source_commit, stop, wandb_entity, protocol,
                      save_interval=120):
-    """Return True only after all 15 evaluations and the final train-state commit."""
+    """Return True only after all 15 critic positions, the protocol's assays
+    and the final train-state commit."""
     import flax.serialization
     from .state import latest_state_dir
     from .online_exp2_pilot import _reference_state
@@ -105,6 +108,9 @@ def run_longitudinal(reference, output, *, source_commit, stop, wandb_entity,
     trainer = reference.trainer
     if reference.source_commit != source_commit or len(reference.checks) != CHECKPOINT_COUNT:
         raise ValueError("unified source or schedule mismatch")
+    if protocol not in UNIFIED_PROTOCOLS:
+        raise ValueError("unknown unified Pilot 2 protocol")
+    assays = assay_positions(protocol)
     latest = latest_state_dir(root / "state")
     with disabled_reference_logger():
         if latest is None:
@@ -112,6 +118,13 @@ def run_longitudinal(reference, output, *, source_commit, stop, wandb_entity,
         else:
             reference.restore(latest)
     extra = trainer.extra_state
+    # A restart must never switch assay schedule within one parent trajectory.
+    # V1 states never stored the key, so V1 saved state stays byte-compatible.
+    saved = extra.get(PROTOCOL_KEY, PROTOCOL_V1 if latest is not None else protocol)
+    if saved != protocol:
+        raise ValueError("parent state belongs to another Pilot 2 protocol")
+    if protocol != PROTOCOL_V1:
+        extra[PROTOCOL_KEY] = protocol
     completed = list(extra.get(COMPLETED, []))
     pending = extra.get(PENDING)
     validate_progress(reference.checks, trainer.update_step, completed, pending)
@@ -154,6 +167,16 @@ def run_longitudinal(reference, output, *, source_commit, stop, wandb_entity,
                         last_save = time.monotonic()
                 if _reference_state(trainer) != fixed:
                     raise ValueError("offline training changed fixed Exp1 state")
+                if index not in assays:
+                    # Critic-only position: no assay input to bind, so no pending save.
+                    if pending is not None:
+                        raise ValueError("pending checkpoint at a critic-only position")
+                    completed.append(target)
+                    extra[COMPLETED] = list(completed)
+                    save_progress(reference, stream)
+                    last_save = time.monotonic()
+                    print("CHECKPOINT_CRITIC_ONLY", index, target, output.name, flush=True)
+                    continue
                 if pending is None:
                     extra[PENDING] = pending = target
                     save_progress(reference, stream)
@@ -166,7 +189,8 @@ def run_longitudinal(reference, output, *, source_commit, stop, wandb_entity,
                     raise ValueError("missing pending checkpoint")
                 checkpoint_dir = output / f"checkpoint-{index:02d}-u{target:08d}"
                 if stop() or not evaluate_checkpoint(reference, state, checkpoint_dir,
-                                                     source_commit, stop, wandb_entity):
+                                                     source_commit, stop, wandb_entity,
+                                                     protocol):
                     return False
                 completed.append(target)
                 extra[COMPLETED] = list(completed)
@@ -202,6 +226,7 @@ def run_parent_row(row, output, binding, stop, wandb_entity):
         if reference.parent != parent:
             raise ValueError("Exp1 parent binding changed")
         return run_longitudinal(reference, output, source_commit=binding["source_commit"],
-                                stop=stop, wandb_entity=wandb_entity)
+                                stop=stop, wandb_entity=wandb_entity,
+                                protocol=binding["protocol"])
     finally:
         reference.trainer.close()

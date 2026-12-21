@@ -10,7 +10,10 @@ import wandb
 
 from experiments.online_exp2 import OnlineExp2
 from experiments.exp12.replay_exp2_heldout import HeldoutReplayPilot
+from experiments.exp12 import exp3_pilot2_unified as unified
 from experiments.exp12.exp3_pilot2_unified import run_longitudinal, training_fingerprint
+from experiments.exp12.exp3_pilot2_unified_contract import (
+    ASSAY_POSITIONS, PROTOCOL_V1, PROTOCOL_V2)
 from experiments.exp12.exp3_pilot2_runner import run_parent
 from experiments.exp12.exp3_pilot2_journal import BranchJournal
 from tests.test_online_exp2_driver import cfg, tiny_envs, tiny_eval_env
@@ -77,7 +80,7 @@ def test_two_checkpoints_restart_matches_uninterrupted(tmp_path, monkeypatch, pr
             try:
                 success = run_longitudinal(ref, output, source_commit=ref.source_commit,
                                            stop=lambda: interrupt and ref.trainer.update_step == 2,
-                                           wandb_entity=None)
+                                           wandb_entity=None, protocol=PROTOCOL_V1)
                 return success, training_fingerprint(ref)
             finally:
                 ref.trainer.close()
@@ -96,3 +99,78 @@ def test_two_checkpoints_restart_matches_uninterrupted(tmp_path, monkeypatch, pr
         assert full == resumed
         assert rows(tmp_path / "full") == rows(tmp_path / "resumed")
         assert len(rows(tmp_path / "full")) == 20
+
+
+def shadow_rows(output):
+    lines = (output / "reference" / "shadow_updates.jsonl").read_text().splitlines()
+    return [{k: v for k, v in json.loads(x).items() if k != "source_sha256"} for x in lines]
+
+
+def full_schedule(output, protocol, stop=lambda ref: False, cadence=None):
+    """Run the real 15-position contract on the tiny fixture; one critic update per position."""
+    positions = {}
+    original = unified.save_progress
+
+    def recorded(reference, stream):
+        original(reference, stream)
+        done = reference.trainer.extra_state.get(unified.COMPLETED, [])
+        if done and done[-1] not in positions:
+            positions[done[-1]] = training_fingerprint(reference)
+
+    def short(*args, **kwargs):
+        return run_parent(*args, **kwargs, horizon=4, save_every=cadence)
+
+    with patch("experiments.exp12.trainer.create_envs", tiny_envs), patch(
+            "experiments.online_exp2.create_eval_env", tiny_eval_env), patch(
+            "experiments.exp12.exp3_pilot2_runner._branch_env", lambda *_: tiny_eval_env()), patch(
+            "experiments.exp12.exp3_pilot2_runner.FROZEN_GRADIENT_INTERVAL", 2), patch(
+            "experiments.exp12.exp3_pilot2_runner.RETURN_MARKERS", (2, 4)), patch(
+            "experiments.exp12.exp3_pilot2_runner.run_parent", short), patch.object(
+            unified, "save_progress", recorded):
+        ref = fixture(output / "reference")
+        ref.update_budget = 15
+        ref.checks = ref.probes = list(range(1, 16))
+        try:
+            ok = run_longitudinal(ref, output, source_commit=ref.source_commit,
+                                  stop=lambda: stop(ref), wandb_entity=None, protocol=protocol)
+            return ok, training_fingerprint(ref), positions
+        finally:
+            ref.trainer.close()
+            wandb.finish()
+
+
+def test_five_assay_critic_path_matches_fifteen_assays(tmp_path, monkeypatch):
+    """Critic records, critic state and shadow fingerprints match at all 15 positions."""
+    monkeypatch.delenv("PILOT2_SHARED_PREFIX", raising=False)
+    ok1, final1, at1 = full_schedule(tmp_path / "v1", PROTOCOL_V1)
+    ok2, final2, at2 = full_schedule(tmp_path / "v2", PROTOCOL_V2)
+    assert ok1 and ok2
+    assert final1 == final2
+    assert sorted(at1) == sorted(at2) == list(range(1, 16))
+    assert at1 == at2
+    assert shadow_rows(tmp_path / "v1") == shadow_rows(tmp_path / "v2")
+    dirs = sorted(p.name for p in (tmp_path / "v2").glob("checkpoint-*"))
+    assert [int(d[11:13]) for d in dirs] == list(ASSAY_POSITIONS[PROTOCOL_V2])
+    one, two = rows(tmp_path / "v1"), rows(tmp_path / "v2")
+    assert len(one) == 150 and len(two) == 50
+    # Branch records at a shared assay position are identical across protocols.
+    assert {k: v for k, v in one.items() if k.split("/")[0] in dirs} == two
+
+
+def test_five_assay_restart_matches_uninterrupted(tmp_path, monkeypatch):
+    monkeypatch.delenv("PILOT2_SHARED_PREFIX", raising=False)
+    ok, full, at_full = full_schedule(tmp_path / "full", PROTOCOL_V2, cadence=1)
+    assert ok
+    out = tmp_path / "resumed"
+    # Stop at a critic-only position, then inside the assay at position 8.
+    ok, _, _ = full_schedule(out, PROTOCOL_V2, lambda ref: ref.trainer.update_step == 2)
+    assert not ok
+    ok, _, _ = full_schedule(out, PROTOCOL_V2, lambda ref: any(
+        out.glob("checkpoint-08-*/*/LATEST.json")))
+    assert not ok
+    with pytest.raises(ValueError, match="another Pilot 2 protocol"):
+        full_schedule(out, PROTOCOL_V1)
+    ok, resumed, _ = full_schedule(out, PROTOCOL_V2)
+    assert ok and resumed == full
+    assert rows(tmp_path / "full") == rows(out)
+    assert shadow_rows(tmp_path / "full") == shadow_rows(out)

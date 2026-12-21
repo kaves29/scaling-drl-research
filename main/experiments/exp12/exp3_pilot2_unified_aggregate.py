@@ -6,7 +6,7 @@ from pathlib import Path
 from statistics import mean, stdev
 
 from .exp3_pilot2_design import BRANCHES, RETURN_MARKERS
-from .exp3_pilot2_unified_contract import PROTOCOL, PARENTS, CHECKPOINT_COUNT, SEEDS, REGIMES
+from .exp3_pilot2_unified_contract import PARENTS, SEEDS, REGIMES, assay_positions
 from .exp3_pilot2_journal import BranchJournal
 from utils.atomic_io import atomic_write_text
 
@@ -47,7 +47,7 @@ def checkpoint_markers(directory, parent, index, pool_binding):
     common = None
     for pointer in sorted(Path(directory).glob("*/LATEST.json")):
         binding = json.loads(pointer.read_text())["binding"]
-        if (binding.get("protocol") != PROTOCOL or binding["parent"] != parent or
+        if (binding.get("protocol") != pool_binding["protocol"] or binding["parent"] != parent or
                 binding["checkpoint_index"] != index or
                 binding["source_commit"] != pool_binding["source_commit"]):
             raise ValueError("incompatible branch journal")
@@ -77,8 +77,7 @@ def checkpoint_markers(directory, parent, index, pool_binding):
 def collect(pool):
     pool = Path(pool)
     binding = json.loads((pool / "POOL.json").read_text())
-    if binding["protocol"] != PROTOCOL:
-        raise ValueError("wrong pool protocol")
+    positions = assay_positions(binding.get("protocol"))
     records = []
     for env, seed, regime in PARENTS:
         directory = pool / f"{env}_seed{seed}_reference_{regime}"
@@ -87,7 +86,10 @@ def collect(pool):
         if done != binding or (parent["environment"], parent["seed"], parent["architecture"]) != (
                 env, seed, {"small": "D2W512", "large": "D4W1536"}[regime]):
             raise ValueError("wrong completed-parent identity")
-        for index in range(1, CHECKPOINT_COUNT + 1):
+        found = sorted(int(p.name[11:13]) for p in directory.glob("checkpoint-*-u*"))
+        if found != list(positions):
+            raise ValueError("assay directories differ from the protocol schedule")
+        for index in positions:
             matches = list(directory.glob(f"checkpoint-{index:02d}-u*"))
             if len(matches) != 1:
                 raise ValueError("missing or duplicate checkpoint")

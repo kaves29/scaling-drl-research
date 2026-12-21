@@ -22,6 +22,7 @@ def shard(args):
     from infra.nrp import exp3_pilot2_profile as profile
     from experiments.exp12 import exp3_pilot2_runner as runner
     from experiments.exp12 import exp3_pilot2_unified as unified
+    from experiments.exp12.exp3_pilot2_unified_contract import PROTOCOL_V1
     from tests import test_exp3_pilot2_unified_integration as fixture
 
     groups = runner._group_list()
@@ -56,6 +57,8 @@ def shard(args):
                 source_commit=ref.source_commit,
                 stop=lambda: False,
                 wandb_entity=None,
+                # Both short positions are assays; per-assay work is protocol-independent.
+                protocol=PROTOCOL_V1,
             ):
                 raise RuntimeError("incomplete shard")
         with (ref.root / "shadow_updates.jsonl").open() as stream:

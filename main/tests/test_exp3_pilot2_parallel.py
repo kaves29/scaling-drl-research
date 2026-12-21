@@ -105,3 +105,53 @@ def test_concurrent_assignment_cannot_share_journal(tmp_path):
         next(_claimed_groups(tmp_path, groups, {}))
     first.close()
     assert len(list(_claimed_groups(tmp_path, groups, {}))) == 1
+
+
+def _real_schedule_child(*args):
+    # The real 15-position contract; only the branch horizon is shortened.
+    from experiments.exp12 import exp3_pilot2_runner as runner
+
+    with (
+        patch.object(runner, "FROZEN_GRADIENT_INTERVAL", 6),
+        patch.object(runner, "RETURN_MARKERS", (4, 8)),
+    ):
+        _original_child(*args)
+
+
+def _five_assay(tmp_path, name, processes, monkeypatch):
+    from experiments.exp12 import exp3_pilot2_runner as runner
+    from experiments.exp12 import exp3_pilot2_unified as unified
+    from experiments.exp12.exp3_pilot2_unified_contract import PROTOCOL_V2
+    from infra.nrp import exp3_pilot2_profile as profile
+    from tests.test_exp3_pilot2_unified_integration import rows, shadow_rows
+
+    out = tmp_path / name
+    opts = dict(horizon=8, save_every=10)
+    monkeypatch.setenv("PILOT2_PROCESSES", str(processes))
+    original = parallel.run_parallel
+    with (
+        patch.object(runner, "FROZEN_GRADIENT_INTERVAL", 6),
+        patch.object(runner, "RETURN_MARKERS", (4, 8)),
+        patch.object(parallel, "_child", _real_schedule_child),
+        patch.object(parallel, "run_parallel", lambda *a, **k: original(*a, **k, **opts)),
+        # The parallel path passes the options itself; patch the serial path only.
+        patch.object(runner, "run_parent", (lambda *a, **k: run_parent(*a, **k, **opts))
+                     if processes == 1 else run_parent),
+    ):
+        ref = profile.fixture(out / "reference", "humanoid-run")
+        ref.update_budget = 15
+        ref.checks = ref.probes = list(range(1, 16))
+        try:
+            assert unified.run_longitudinal(
+                ref, out, source_commit=ref.source_commit, stop=lambda: False,
+                wandb_entity=None, protocol=PROTOCOL_V2)
+            return rows(out), shadow_rows(out), training_fingerprint(ref)
+        finally:
+            ref.trainer.close()
+            f.wandb.finish()
+
+
+def test_five_assay_serial_matches_parallel(tmp_path, monkeypatch):
+    serial = _five_assay(tmp_path, "serial", 1, monkeypatch)
+    assert len(serial[0]) == 50
+    assert _five_assay(tmp_path, "parallel", 4, monkeypatch) == serial

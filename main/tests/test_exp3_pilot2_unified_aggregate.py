@@ -26,3 +26,25 @@ class AggregationTests(unittest.TestCase):
         self.assertAlmostEqual(combined["sd"], 2**.5)
         with self.assertRaises(ValueError):
             aggregate(records[:-1])
+
+    def test_collect_requires_exact_protocol_assay_directories(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from experiments.exp12.exp3_pilot2_unified_aggregate import collect
+        from experiments.exp12.exp3_pilot2_unified_contract import PROTOCOL_V2
+        with tempfile.TemporaryDirectory() as temp:
+            pool = Path(temp)
+            binding = dict(protocol=PROTOCOL_V2, source_commit="fixture")
+            (pool / "POOL.json").write_text(json.dumps(binding))
+            parent = pool / "dog-run_seed1_reference_small"
+            parent.mkdir()
+            (parent / "DONE.json").write_text(json.dumps(dict(binding, parent=dict(
+                environment="dog-run", seed=1, architecture="D2W512"))))
+            for index in range(1, 16):  # a 15-assay layout under the 5-assay protocol
+                (parent / f"checkpoint-{index:02d}-u{index:08d}").mkdir()
+            with self.assertRaisesRegex(ValueError, "protocol schedule"):
+                collect(pool)
+            (pool / "POOL.json").write_text(json.dumps(dict(binding, protocol="unknown")))
+            with self.assertRaisesRegex(ValueError, "unknown"):
+                collect(pool)

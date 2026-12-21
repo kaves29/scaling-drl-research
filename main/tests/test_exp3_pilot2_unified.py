@@ -1,8 +1,13 @@
 """CPU contracts for balanced longitudinal Pilot 2."""
 import unittest
 from types import SimpleNamespace
+import tempfile
 from experiments.exp12.exp3_pilot2_unified_contract import (
-    PROTOCOL, PARENTS, CHECKPOINT_COUNT, evaluation_step, validate_progress)
+    ASSAY_POSITIONS, PROTOCOL, PROTOCOL_V1, PROTOCOL_V2, UNIFIED_PROTOCOLS, PARENTS,
+    CHECKPOINT_COUNT, assay_positions, evaluation_step, validate_progress)
+from experiments.exp12.exp3_pilot2_journal import BranchJournal
+from experiments.exp12.exp3_pilot2_wandb import _digest, publish_group
+from tests.test_exp3_pilot2_wandb import Client
 from experiments.exp12.replay_exp2_contract import checkpoints
 from experiments.exp12.exp3_pilot2_wandb import longitudinal_rows
 from infra.nrp.exp3_pilot2_jobs import build_jobs
@@ -25,17 +30,54 @@ class UnifiedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_progress(schedule, schedule[1], [schedule[1]], None)
 
+    def test_assay_schedule_is_frozen(self):
+        # Owner-approved 2026-12-21, fixed before any v2 run. Changing either
+        # schedule requires a new protocol name, never an edit here.
+        self.assertEqual(PROTOCOL, PROTOCOL_V2)
+        self.assertEqual(PROTOCOL_V2, "exp3-pilot2-unified-v2-5assay")
+        self.assertEqual(UNIFIED_PROTOCOLS, (PROTOCOL_V1, PROTOCOL_V2))
+        self.assertEqual(ASSAY_POSITIONS[PROTOCOL_V1], tuple(range(1, 16)))
+        self.assertEqual(ASSAY_POSITIONS[PROTOCOL_V2], (1, 4, 8, 12, 15))
+        rule = tuple(8 + int(3.5 * k + (.5 if k > 0 else -.5)) for k in range(-2, 3))
+        self.assertEqual(rule, ASSAY_POSITIONS[PROTOCOL_V2])
+        with self.assertRaises(ValueError):
+            assay_positions("exp3-pilot2-unified-v3")
+
     def test_dynamic_checkpoint_binding(self):
         checks = checkpoints(990002)
-        for i, step in enumerate(checks, 1):
-            ref = SimpleNamespace(trainer=SimpleNamespace(update_step=step),
-                                  checks=checks, update_budget=checks[-1])
-            binding = dict(protocol=PROTOCOL, checkpoint_index=i,
-                           offline_critic_updates=step, critic_update_budget=checks[-1],
-                           normalized_progress=step / checks[-1])
-            self.assertEqual(evaluation_step(ref, binding), step)
-            with self.assertRaises(ValueError):
-                evaluation_step(ref, dict(binding, offline_critic_updates=step+1))
+        for protocol in UNIFIED_PROTOCOLS:
+            for i, step in enumerate(checks, 1):
+                ref = SimpleNamespace(trainer=SimpleNamespace(update_step=step),
+                                      checks=checks, update_budget=checks[-1])
+                binding = dict(protocol=protocol, checkpoint_index=i,
+                               offline_critic_updates=step, critic_update_budget=checks[-1],
+                               normalized_progress=step / checks[-1])
+                if i not in assay_positions(protocol):
+                    # A critic-only position can never bind an assay.
+                    with self.assertRaises(ValueError):
+                        evaluation_step(ref, binding)
+                    continue
+                self.assertEqual(evaluation_step(ref, binding), step)
+                with self.assertRaises(ValueError):
+                    evaluation_step(ref, dict(binding, offline_critic_updates=step+1))
+
+    def test_wandb_runs_separate_protocols_and_keep_v1_ids(self):
+        parent = dict(environment="test", seed=1, architecture="D2W512")
+        ids = {}
+        for protocol in UNIFIED_PROTOCOLS:
+            with tempfile.TemporaryDirectory() as temp:
+                binding = dict(protocol=protocol, branches=[["C", "small", "frozen", "matched"]],
+                               parent=parent, horizon=20, checkpoint_index=1,
+                               source_commit="fixture", offline_critic_updates=66001,
+                               normalized_progress=1 / 15)
+                journal = BranchJournal(temp, binding)
+                journal.save({}, [dict(branch="C-small-frozen-matched", raw_steps=1)])
+                client = Client()
+                publish_group(journal, "fixture", client=client)
+                ids[protocol] = {path.rsplit("/", 1)[1] for path in client.runs}
+        legacy = _digest([parent, "C-small-frozen-matched", 1, "fixture"])[:24]
+        self.assertEqual(ids[PROTOCOL_V1], {legacy})
+        self.assertTrue(ids[PROTOCOL_V2].isdisjoint(ids[PROTOCOL_V1]))
 
     def test_scalar_axes(self):
         rows = [{"raw_steps": 2, "interaction": 1, "reward": 1.0,

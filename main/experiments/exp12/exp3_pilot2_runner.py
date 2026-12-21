@@ -18,6 +18,7 @@ from experiments.exp12.exp3_pilot2_design import (
     BRANCHES, CHECKPOINT_UPDATES, FROZEN_GRADIENT_INTERVAL, RAW_STEPS, RETURN_MARKERS,
 )
 from experiments.exp12.exp3_pilot2_journal import BranchJournal
+from experiments.exp12.exp3_pilot2_unified_contract import UNIFIED_PROTOCOLS
 from experiments.exp12.exp3_pilot2_wandb import publish_group
 from experiments.exp12.exp3_pilot2_updates import gradient_diagnostics, update_group
 from experiments.exp12.online_exp2_diagnostic import ActorUpdateSchedule
@@ -245,7 +246,7 @@ def run_parent(reference, binding, output, *, wandb_entity,
     if save_every is None:
         # Stop requests and group completion still flush synchronously. Only
         # intermediate unified snapshots change, never the raw record cadence.
-        save_every = 1000 if binding.get("protocol") == "exp3-pilot2-unified-v1" else 100
+        save_every = 1000 if binding.get("protocol") in UNIFIED_PROTOCOLS else 100
     if not 0 < horizon <= RAW_STEPS or save_every < 1:
         raise ValueError("invalid Pilot 2 horizon or checkpoint cadence")
     if binding["parent"] != reference.parent:
@@ -337,7 +338,7 @@ def run_parent(reference, binding, output, *, wandb_entity,
                 done = all(b.raw == horizon for b in branches)
                 stopping = checkpoint_requested()
                 if done or stopping or branches[0].interactions % save_every == 0:
-                    if done and binding.get("protocol") == "exp3-pilot2-unified-v1":
+                    if done and binding.get("protocol") in UNIFIED_PROTOCOLS:
                         # A completed assay never needs to resume an optimizer or replay.
                         # Preserve counters, returns and all committed raw metric segments.
                         states = [dict(raw=b.raw, ticks=b.ticks, interactions=b.interactions,

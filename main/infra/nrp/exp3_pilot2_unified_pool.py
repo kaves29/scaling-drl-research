@@ -6,7 +6,8 @@ from pathlib import Path
 import signal
 import time
 
-from experiments.exp12.exp3_pilot2_unified_contract import PROTOCOL, PARENTS, WORKERS_PER_GPU
+from experiments.exp12.exp3_pilot2_unified_contract import (
+    PROTOCOL, PARENTS, UNIFIED_PROTOCOLS, WORKERS_PER_GPU)
 from experiments.exp12.replay_exp2_contract import admit_parent
 from experiments.exp12.exp3_pilot2_restore import WRITER_COMMIT, verify_source_compatibility
 from infra.nrp.exp3_pilot2_pool import bind_pool, clean_source_commit, work
@@ -82,6 +83,8 @@ def main():
     parser.add_argument("--wandb-entity", required=True)
     parser.add_argument("--work-seconds", type=int, required=True)
     parser.add_argument("--checkpoint-grace-seconds", type=int, required=True)
+    # The pool binding records the protocol, so pools of different protocols never mix.
+    parser.add_argument("--protocol", choices=UNIFIED_PROTOCOLS, default=PROTOCOL)
     from infra.nrp.exp3_pilot2_resources import configure, options
     options(parser, WORKERS_PER_GPU, parallel=True)
     args = parser.parse_args()
@@ -92,7 +95,7 @@ def main():
     verify_source_compatibility(Path(__file__).resolve().parents[3], WRITER_COMMIT,
                                 args.source_commit)
     rows = admit_population(args.parent_manifest, args.manifest_sha256)
-    binding = dict(protocol=PROTOCOL, source_commit=args.source_commit,
+    binding = dict(protocol=args.protocol, source_commit=args.source_commit,
                    manifest_sha256=args.manifest_sha256, wandb_entity=args.wandb_entity)
     configure(args)
     bind_pool(args.pool, binding)

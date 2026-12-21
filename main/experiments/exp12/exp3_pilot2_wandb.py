@@ -3,6 +3,8 @@ import hashlib
 import json
 import time
 
+from .exp3_pilot2_unified_contract import PROTOCOL_V1, UNIFIED_PROTOCOLS
+
 
 def _digest(value):
     encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -81,13 +83,18 @@ def publish_group(journal, entity, *, client=None):
     for pilot, size, mode, rule in branches:
         branch = "-".join(map(str, (pilot, size, mode, rule)))
         rows = [row for row in journal.rows() if row["branch"] == branch]
-        unified = binding.get("protocol") == "exp3-pilot2-unified-v1"
+        unified = binding.get("protocol") in UNIFIED_PROTOCOLS
         if unified:
             rows = list(longitudinal_rows(rows, binding))
         for destination in projects(pilot, mode):
             project = "Experiment-3-Pilot-2" + destination
-            run_id = _digest([parent, branch, binding["checkpoint_index"], binding["source_commit"]]
-                             if unified else [parent, branch])[:24]
+            key = [parent, branch]
+            if unified:
+                key += [binding["checkpoint_index"], binding["source_commit"]]
+                # V1 run IDs stay unchanged; later protocols cannot share a W&B run.
+                if binding["protocol"] != PROTOCOL_V1:
+                    key.append(binding["protocol"])
+            run_id = _digest(key)[:24]
             config = dict(binding, critic_size=size, critic_mode=mode, update_rule=rule,
                           branch=branch, pilot=destination, environment=parent["environment"],
                           seed=parent["seed"], step_budget=binding["horizon"])

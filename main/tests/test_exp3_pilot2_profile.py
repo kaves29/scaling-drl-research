@@ -77,7 +77,10 @@ def test_spot_monitor_and_peer_comparison(tmp_path, monkeypatch):
     def stub(cmd, check):
         out = Path(cmd[6])
         out.mkdir()
+        assert cmd[cmd.index("--protocol") + 1:cmd.index("--position") + 2] == [
+            "exp3-pilot2-unified-v2-5assay", "--position", "4"]
         receipt = dict(binding={}, commit="fixture", records={}, training="a",
+                       protocol="exp3-pilot2-unified-v2-5assay", position=4,
                        heldout="b", health={}, seconds=1, gpu=stats, processes=1)
         if out.name == "parallel":
             receipt.update(training="mismatch", processes=4)
@@ -87,4 +90,5 @@ def test_spot_monitor_and_peer_comparison(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="training"):
         spot.paired(Namespace(out=tmp_path / "pair", manifest=tmp_path / "m",
                     sha256="sha", environment="dog-run", regime="small", seed=1,
-                    branch_processes=4, cpu_count=6, shared_prefix=False))
+                    branch_processes=4, cpu_count=6, shared_prefix=False,
+                    protocol="exp3-pilot2-unified-v2-5assay", position=4))

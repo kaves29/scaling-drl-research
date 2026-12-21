@@ -23,6 +23,7 @@ from gymnasium.vector import SyncVectorEnv
 from experiments.exp12 import exp3_pilot2_journal as j
 
 import numpy as np
+from experiments.exp12.exp3_pilot2_unified_contract import PROTOCOL_V1
 from experiments.exp12.replay_exp2_pilot import compose_replay_config
 from experiments.exp12.replay_exp2_heldout import HeldoutReplayPilot
 from experiments.online_exp2 import OnlineExp2
@@ -192,6 +193,8 @@ def run(horizon, name, warmup=1):
                 source_commit=ref.source_commit,
                 stop=lambda: False,
                 wandb_entity=None,
+                # Both short positions are assays; per-assay work is protocol-independent.
+                protocol=PROTOCOL_V1,
             )
             elapsed = clock() - start
             if not success:

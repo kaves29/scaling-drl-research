@@ -1,10 +1,11 @@
-"""Isolated first-checkpoint comparison. Run outside the production worker pool."""
+"""Isolated one-assay-position comparison. Run outside the production worker pool."""
 
 import argparse
 from collections import Counter
 from contextlib import ExitStack, contextmanager
 from unittest.mock import patch
 import hashlib
+import inspect
 import json
 import os
 import subprocess
@@ -24,11 +25,11 @@ def digest_rows(rows):
     return n, digest.hexdigest()
 
 
-def scientific_records(root):
+def scientific_records(root, position=1):
     from experiments.exp12.exp3_pilot2_journal import BranchJournal
 
     results = {}
-    for pointer in sorted(root.glob("checkpoint-*/*/LATEST.json")):
+    for pointer in sorted(root.glob(f"checkpoint-{position:02d}-*/*/LATEST.json")):
         binding = json.loads(pointer.read_text())["binding"]
         journal = BranchJournal(pointer.parent, binding)
         if not journal.restore()["complete"]:
@@ -177,12 +178,17 @@ def paired(args):
             str(args.branch_processes),
             "--cpu-count",
             str(args.cpu_count),
+            "--protocol",
+            args.protocol,
+            "--position",
+            str(args.position),
         ]
         if args.shared_prefix:
             cmd.append("--shared-prefix")
         subprocess.run(cmd, check=True)
         receipts.append(json.loads((root / mode / "receipt.json").read_text()))
-    for key in ("binding", "commit", "heldout", "records", "training", "health"):
+    for key in ("binding", "commit", "protocol", "position", "heldout", "records", "training",
+                "health"):
         if receipts[0][key] != receipts[1][key]:
             raise ValueError("parallel comparison failed: " + key)
     print("PARITY_MATCH", [(r["processes"], r["seconds"], r["gpu"]) for r in receipts])
@@ -211,6 +217,9 @@ def main():
     )
     parser.add_argument("--branch-processes", type=int, default=4)
     parser.add_argument("--cpu-count", type=int, default=os.cpu_count() or 1)
+    parser.add_argument("--protocol", default="exp3-pilot2-unified-v2-5assay")
+    # Critic training runs through every earlier position; later positions take longer.
+    parser.add_argument("--position", type=int, default=1)
     args = parser.parse_args()
     if (args.paired or args.trial == "parallel") and args.branch_processes < 2:
         parser.error("parallel qualification requires at least two processes")
@@ -244,6 +253,13 @@ def main():
     from experiments.exp12.replay_exp2_heldout import HeldoutReplayPilot
     from experiments.exp12.replay_exp2_pilot import compose_replay_config
 
+    try:
+        from experiments.exp12.exp3_pilot2_unified_contract import assay_positions
+
+        if args.position not in assay_positions(args.protocol):
+            parser.error("position is not an assay position of this protocol")
+    except ImportError:
+        pass  # pre-protocol baseline checkout: position 1 only, checked below
     commit = clean_source_commit()
     verify_source_compatibility(Path.cwd().parent, WRITER_COMMIT, commit)
     baseline = "dff6d89b1a658c16940e5b624fbd09029176c3c1"
@@ -296,20 +312,28 @@ def main():
             raise ValueError("parent changed after admission")
 
         def stop():
-            return bool(ref.trainer.extra_state.get(unified.COMPLETED))
+            return len(ref.trainer.extra_state.get(unified.COMPLETED, ())) >= args.position
 
         setup = time.monotonic() - start
         if args.trial == "parallel":
             os.environ["PILOT2_SPOT_DIR"] = str(root)
+        # Pre-protocol baseline checkouts (dff6d89b, ff0823e5, d1c7fd76) take no protocol.
+        extra = {}
+        if "protocol" in inspect.signature(unified.run_longitudinal).parameters:
+            extra["protocol"] = args.protocol
+        elif args.position != 1:
+            parser.error("baseline checkouts support only the first position")
         with diagnostics() as stats, monitor(inventory) as gpu:
             finished = unified.run_longitudinal(
-                ref, root, source_commit=commit, stop=stop, wandb_entity=None
+                ref, root, source_commit=commit, stop=stop, wandb_entity=None, **extra
             )
         elapsed = time.monotonic() - start
-        if finished or ref.trainer.extra_state[unified.COMPLETED] != [ref.checks[0]]:
-            raise ValueError("expected exactly one committed checkpoint")
+        if finished or ref.trainer.extra_state[unified.COMPLETED] != ref.checks[:args.position]:
+            raise ValueError("expected critic positions through the selected assay")
         receipt = dict(
             commit=commit,
+            protocol=args.protocol,
+            position=args.position,
             shared_prefix=args.shared_prefix,
             binding=binding,
             setup_seconds=setup,
@@ -324,7 +348,7 @@ def main():
                 json.loads(p.read_text()) for p in sorted(root.glob("child-*.json"))
             ],
             seconds=elapsed,
-            records=scientific_records(root),
+            records=scientific_records(root, args.position),
             training=unified.training_fingerprint(ref),
             heldout=ref.heldout_sha,
         )
