@@ -18,7 +18,7 @@ def test_real_shape_kl(inputs, actions):
     observations = jax.random.normal(jax.random.PRNGKey(4), (256, inputs))
     a, b = [network.init(jax.random.PRNGKey(i), observations)["params"] for i in (1, 2)]
     old = SimpleNamespace(params=a, apply=network.apply, network_def=network)
-    for size in (1e-5, 1e-3):
+    for size in (1e-5, 1e-3, 1.0):
         proposal = SimpleNamespace(
             params=jax.tree.map(lambda u, v: u + size * (v - u), a, b)
         )
@@ -80,3 +80,15 @@ def test_spot_diagnostics_observe_without_retry():
     assert controls._kl is original
     assert calls == [1.0, 0.0]
     assert stats["invalid_by_fraction"] == {"0.0": 1}
+
+
+def test_kl_version_fallback(monkeypatch):
+    import tensorflow_probability.substrates.jax as tfp
+    from experiments.exp12.exp3_pilot2_kl import _program
+
+    monkeypatch.setattr(tfp, "__version__", "unqualified")
+    _program.cache_clear()
+    try:
+        test_real_shape_kl(83, 39)
+    finally:
+        _program.cache_clear()

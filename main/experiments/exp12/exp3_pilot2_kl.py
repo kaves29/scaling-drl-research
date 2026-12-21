@@ -50,11 +50,33 @@ def _program(model, tree, shapes):
     def distribution(weights, batch):
         return model.apply({"params": weights}, observations=batch).distribution
 
+    import tensorflow_probability.substrates.jax as tfp
+
+    def diagonal(d):
+        return tfp.__version__ == "0.24.0" and type(d) is tfp.distributions.MultivariateNormalDiag
+
+    def stats(d):
+        scale = jnp.abs(d.scale.diag)
+        return [d.loc, scale, jnp.sum(jnp.log(scale), axis=-1)]
+
     def forward(weights, batch):
-        return jax.tree.leaves(distribution(weights, batch))
+        d = distribution(weights, batch)
+        return stats(d) if diagonal(d) else jax.tree.leaves(d)
 
     def distance(weights, batch, old_leaves):
         candidate = distribution(weights, batch)
+        if diagonal(candidate):
+            # Reproduce TFP 0.24 mvn_linear_operator._kl_brute_force.
+            # Its solve multiplies by a reciprocal. Direct division differs.
+            loc, scale, logdet = old_leaves
+            current = stats(candidate)
+            mean, std, logdet_new = current
+            ratio = (scale / std)[..., None]
+            shifted = (mean - loc)[..., None] * (1.0 / candidate.scale.diag)[..., None]
+            trace = jnp.sum(jnp.square(ratio), axis=(-2, -1))
+            shift = jnp.sum(jnp.square(shifted), axis=(-2, -1))
+            kl = (logdet_new - logdet) + 0.5 * (-loc.shape[-1] + trace + shift)
+            return jnp.mean(kl), current
         old = jax.tree.unflatten(jax.tree.structure(candidate), old_leaves)
         return jnp.mean(old.kl_divergence(candidate)), jax.tree.leaves(candidate)
 
