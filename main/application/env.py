@@ -8,6 +8,7 @@ comes from the per-seed JAX streams.
 import contextlib
 
 import torch
+import warp as wp
 
 from application.layouts import collision_mesh
 from application.state import EPISODE, state_slices
@@ -21,6 +22,7 @@ def simulation(cfg, assets, num_rovers, device):
     from isaaclab.app.sim_launcher import launch_simulation
     from isaaclab.scene import InteractiveScene
     from isaaclab.sim import SimulationContext
+    from newton.solvers import SolverBase
 
     from application.env_cfg import scene_cfg, sim_cfg
 
@@ -29,9 +31,16 @@ def simulation(cfg, assets, num_rovers, device):
         sim = SimulationContext(settings)
         mesh, origins = collision_mesh(assets["layouts"], assets["config"])
         scene = InteractiveScene(scene_cfg(cfg, mesh, num_rovers))
+        sim.backend_manager.request_solver_observables(SolverBase.ObservableKind.CONTACT_F, owner="application")
         sim.reset()
         scene.update(float(cfg.physics.dt))
         yield RoverTask(cfg, assets, sim, scene, mesh, origins)
+
+
+@wp.kernel
+def _keep_largest(forces: wp.array2d[wp.vec3], bodies: int, largest: wp.array[float]):
+    i, j = wp.tid()
+    wp.atomic_max(largest, i // bodies, wp.length(forces[i, j]))
 
 
 def bilinear(grids, index, xy, cell):
@@ -51,13 +60,12 @@ class RoverTask:
         from isaaclab.utils.warp import convert_to_warp_mesh
         from isaaclab_newton.envs.mdp.events import RigidBodyMaterialWriter
 
-        self.sim, self.scene, self.robot, self.contact = sim, scene, scene["robot"], scene["contact"]
+        self.sim, self.scene, self.robot = sim, scene, scene["robot"]
         self.device = dev = self.robot.data.root_pos_w.torch.device
         self.task, self.drive = cfg.task, cfg.robot
         self.num = scene.num_envs
         self.cell = float(assets["config"]["cell"])
-        self.physics_dt = float(cfg.physics.dt)
-        self.substeps = round(float(cfg.task.dt) / self.physics_dt)
+        self._capture_control_step(round(float(cfg.task.dt) / float(cfg.physics.dt)))
         self.contact_threshold = float(cfg.physics.contact_force_threshold)
         self.history = int(cfg.history)
         self.beams = int(cfg.task.scan_beams)
@@ -76,7 +84,30 @@ class RoverTask:
         self.distance = torch.zeros(self.num, device=dev)
         self.state = torch.zeros(self.num, self.state_dim, device=dev)
 
-    # ------------------------------------------------------------ sensors
+    def _capture_control_step(self, substeps):
+        """All physics steps of one control step in one sim.step, which Isaac Lab replays as one CUDA graph. The wall
+        contact force is read after every physics step; its largest value ends up in self.force."""
+        manager = self.sim.backend_manager
+        (sensor,) = manager.backend.contact_sensors.values()
+        largest = wp.zeros(self.num, dtype=float, device=str(self.device))
+        bodies = sensor.force_matrix.shape[0] // self.num
+
+        def after_physics_step(contacts, observables, state, dt):
+            sensor.update(state, contacts, observables=observables)
+            wp.launch(
+                _keep_largest,
+                dim=sensor.force_matrix.shape,
+                inputs=[sensor.force_matrix, bodies],
+                outputs=[largest],
+                device=largest.device,
+            )
+
+        self.force = wp.to_torch(largest)
+        manager.register_post_solver_substep_callback(after_physics_step)
+        manager.activate_newton_actuator_path()  # the wheel drives are part of the solver: nothing to do in between
+        manager.set_decimation(substeps)
+        if not manager.handles_decimation():
+            raise RuntimeError("Isaac Lab does not run the whole control step at once")
 
     def scan(self, xy, yaw, layout):
         from isaaclab.utils.warp import raycast_mesh
@@ -143,8 +174,6 @@ class RoverTask:
         return BASE_HEIGHT + SPAWN_CLEARANCE
 
     def _write(self, mask, root_pose, root_vel, joint_pos, joint_vel, friction):
-        import warp as wp
-
         m = wp.from_torch(mask.contiguous())
         self.robot.write_root_link_pose_to_sim_mask(root_pose=root_pose, env_mask=m)
         self.robot.write_root_link_velocity_to_sim_mask(root_velocity=root_vel, env_mask=m)
@@ -198,13 +227,11 @@ class RoverTask:
         turn = w_cmd * float(drive.angular_multiplier) * float(drive.wheel_separation) / 2
         target = (v_cmd[:, None] - self.side * turn[:, None]) / float(drive.wheel_radius)
         self.robot.actuators.target_command.set_velocity_mask(value=target)
-        force = torch.zeros(self.num, device=self.device)
-        for _ in range(self.substeps):
-            self.scene.write_data_to_sim()
-            self.sim.step(render=False)
-            self.scene.update(self.physics_dt)
-            wall = self.contact.data.force_matrix_w.torch
-            force = torch.maximum(force, wall.norm(dim=-1).flatten(1).amax(1))
+        self.force.zero_()
+        self.scene.write_data_to_sim()
+        self.sim.step(render=False)
+        self.scene.update(float(task.dt))
+        force = self.force
 
         d = self.robot.data
         layout, goal, start, base = self.episode[:, :4].long().unbind(1)
@@ -268,5 +295,7 @@ class RoverTask:
             1,
         )
         self.distance, self.state = distance, next_state
-        self.reset(episodes, noise[:, 1], mask=terminated | truncated)
+        done = terminated | truncated
+        if done.any():  # waits for the device, but the learner needs the state now anyway; most steps end no episode
+            self.reset(episodes, noise[:, 1], mask=done)
         return next_state, record, terms.sum(1), terminated, truncated
