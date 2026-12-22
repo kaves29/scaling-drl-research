@@ -29,6 +29,7 @@ TINY = [
     "critic_num_blocks=1",
     "actor_hidden_dim=8",
     "env.num_train_envs=4",
+    "evaluation_rovers=6",
     "num_env_steps=800",
     "logging_per_interaction_step=80",
     "evaluation_per_interaction_step=160",

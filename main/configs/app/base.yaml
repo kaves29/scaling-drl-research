@@ -43,6 +43,7 @@ action_repeat: 1
 logging_per_interaction_step: 2_000      # transitions
 evaluation_per_interaction_step: 50_000  # transitions
 num_eval_episodes: 50          # held-out layouts x 1 episode
+evaluation_rovers: 50          # rovers per seed in the simulator; those beyond num_train_envs only drive in evaluations
 
 buffer:
   min_length: 5_000            # uniform random actions until then, as in the core study

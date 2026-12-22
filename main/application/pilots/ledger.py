@@ -14,7 +14,7 @@ import numpy as np
 
 import wandb
 from application import config, layouts
-from application.agent import Learner
+from application.agent import Learner, stack
 from application.diagnostics import PROBE, Diagnostics
 from application.features import Features, make_maps
 from application.logging import run_dir
@@ -46,13 +46,13 @@ def ledger(cfg, critic, seed, assets):
     out, final = {}, {}
     for info, source in sources.items():
         learner = Learner(source, features, maps, None)
-        read_out = jax.jit(Diagnostics(source, features, maps, learner).read_out)
+        read_out = learner.over_seeds(Diagnostics(source, features, learner).read_out, (0, None, None))
         template = learner._init_seed(int(seed), 1).replace(replay={})
         steps = metas[info]["resolved_config"]["num_env_steps"]
         for fraction in source.checkpoint.snapshots:
             s = load_tree(paths[info] / "snapshots" / f"step_{round(fraction * steps):09d}.npz", template)
-            r2 = jax.device_get(read_out(s, state, action))
-            out.update({f"{info}/at_{fraction:g}/probe_r2/{k}": float(v) for k, v in r2.items()})
+            r2 = jax.device_get(read_out(stack([s]), state, action))
+            out.update({f"{info}/at_{fraction:g}/probe_r2/{k}": float(v[0]) for k, v in r2.items()})
         last = json.loads((paths[info] / "metrics.jsonl").read_text().splitlines()[-1])
         final[info] = last["eval/avg_return"]
         out[f"{info}/return"] = final[info]

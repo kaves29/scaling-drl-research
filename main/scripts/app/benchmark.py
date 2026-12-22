@@ -70,12 +70,12 @@ def measure(cfg, args):
     import jax
 
     from application.env import simulation
-    from application.train import AppTrainer, prepare_jax
+    from application.train import AppTrainer, prepare_jax, scene_size
 
     prepare_jax()
     device = jax.devices()[0]
     assets = layouts.load_assets(config.assets_dir(cfg))
-    rovers = args.seeds * int(cfg.num_train_envs)
+    rovers = scene_size(cfg)
     with simulation(cfg, assets, rovers, "cuda:0" if device.platform == "gpu" else "cpu") as env:
         t = AppTrainer(cfg, env, assets)
         t.logs = []
@@ -110,13 +110,13 @@ def measure(cfg, args):
             "critic": args.critic,
             "info": args.info,
             "seeds": args.seeds,
-            "rovers": rovers,
+            "rovers": rovers,  # in the simulator: training and evaluation rovers of all seeds
             "train_ms_per_step": 1e3 * train,
             "drive_ms_per_step": 1e3 * drive,
             "plasticity_check_s": probe,
         }
         # Upper bound for the evaluations: every episode lasts to the time limit.
-        turns = lambda n: -(-int(n) // int(cfg.num_train_envs)) * int(cfg.task.max_steps)
+        turns = lambda n: -(-int(n) // t.drivers) * int(cfg.task.max_steps)
         checks = int(cfg.probe.checks)
         drives = (
             (1 + int(cfg.num_env_steps) // int(cfg.evaluation_per_interaction_step)) * turns(cfg.num_eval_episodes)

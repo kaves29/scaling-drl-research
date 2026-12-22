@@ -77,11 +77,11 @@ def discounted(reward, done, gamma):
 
 
 class Diagnostics:
-    def __init__(self, cfg, features, maps, learner):
-        self.cfg, self.features, self.maps, self.learner = cfg, features, maps, learner
+    def __init__(self, cfg, features, learner):
+        self.cfg, self.features, self.learner = cfg, features, learner
         self.critic_view = features.inputs(cfg.info)[1]
         self.gamma, self.batch = float(cfg.gamma), int(cfg.checks.td_batch)
-        mapped = lambda f, axes: jax.jit(jax.vmap(f, in_axes=axes))
+        mapped = learner.over_seeds
         self.network_metrics = mapped(self._network_metrics, (0, None, None))
         self._td = mapped(self._td_parts, (0, 0, 0, None, None))
         self._values = mapped(self._h_values, (0, 0, None))
@@ -197,7 +197,7 @@ class Diagnostics:
     def read_out(self, s, state, action):
         """R^2 on layouts the read-out was not fitted on; {network/layer/value: R^2}."""
         c = self.cfg.checks
-        obs, truth = self.learner.normalized(s, state), self.features.truths(state, self.maps)
+        obs, truth = self.learner.normalized(s, state), self.features.truths(state, self.learner.maps)
         test = state[:, self.features.slices["layout"]][:, 0].astype(jnp.int32) % int(c.probe_test_every) == 0
         layers = {}
         for net, prefix, acts, pick in (
@@ -247,7 +247,7 @@ class Diagnostics:
     def _replay_shares(self, s, size):
         rows = s.replay
         valid = jnp.arange(rows["reward"].shape[0]) < size
-        truth = self.features.truths(rows["next"], self.maps)
+        truth = self.features.truths(rows["next"], self.learner.maps)
         share = lambda x: jnp.sum(x & valid) / size
         t = self.cfg.task
         distance = truth[:, self.features.TRUTHS.index("dead_zone_distance")]
@@ -262,7 +262,7 @@ class Diagnostics:
 
     def _visits(self, s, size, bins=50):
         """Replay states per layout and map cell; [layout, bins, bins], row = y."""
-        layouts, grid = self.maps.occupied.shape[0], self.maps.occupied.shape[-1]
+        layouts, grid = self.learner.maps.occupied.shape[0], self.learner.maps.occupied.shape[-1]
         state = s.replay["state"]
         xy = state[:, self.features.slices["pose"]][:, :2]
         cell = jnp.clip((xy / (self.features.cell * grid) * bins).astype(jnp.int32), 0, bins - 1)

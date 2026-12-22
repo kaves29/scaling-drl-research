@@ -11,7 +11,7 @@ mkdir -p "$WANDB_DIR"
 
 ROOTS=(--overrides "assets_root=$OUT/assets" --overrides "results_root=$OUT/results")
 LAYOUTS=(--overrides layouts.train=4 --overrides layouts.heldout=2)
-TOY=(run_role=dev 'seeds=[101,102]' critic_num_blocks=1 actor_hidden_dim=8 env.num_train_envs=4 num_env_steps=800
+TOY=(run_role=dev 'seeds=[101,102]' critic_num_blocks=1 actor_hidden_dim=8 env.num_train_envs=4 evaluation_rovers=6 num_env_steps=800
      logging_per_interaction_step=80 evaluation_per_interaction_step=80 num_eval_episodes=6
      checks.train_layout_episodes=4 checks.heldout_steps=30 checks.td_batch=32 checks.probe_pool=64 checkpoint.every=400
      buffer.min_length=40 buffer.sample_batch_size=8 diagnostics.kl_reference_size=8 task.max_steps=30

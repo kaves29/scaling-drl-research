@@ -26,7 +26,7 @@ PROBE = [
 
 def setup(info="privileged_history", seeds=(101, 102)):
     cfg, features, maps, learner = make(info, seeds, PROBE)
-    return cfg, features, learner, diagnostics.Diagnostics(cfg, features, maps, learner), filled(learner, seeds)
+    return cfg, features, learner, diagnostics.Diagnostics(cfg, features, learner), filled(learner, seeds)
 
 
 def test_network_metrics_equal_core():

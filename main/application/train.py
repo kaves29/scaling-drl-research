@@ -25,6 +25,8 @@ from experiments.exp12.probe import check_steps
 from experiments.exp12.state import commit_state_dir, latest_state_dir, load_meta, new_state_dir, save_meta
 
 EVAL_STREAM = 0x4556414C  # "EVAL"
+STAND = (-1.0, 0.0)  # the action of a rover that waits: no speed, no turn
+PARKED = (0.0, 0.0, 0.0, 0.0, 0.0, 0.2)  # and its episode (state.EPISODE)
 CARRIED = ("count", "base", "updates")
 
 
@@ -60,6 +62,11 @@ def load_replay(path, capacity, state_dim, seeds=None, first=None):
         }
 
 
+def scene_size(cfg):
+    """Rovers in the simulator: every seed has its training rovers and, if more are asked for, evaluation rovers."""
+    return len(cfg.seeds) * max(int(cfg.num_train_envs), int(cfg.evaluation_rovers))
+
+
 def eval_episodes(cfg, assets, split, n):
     """Fixed start conditions [n, 6]: the same for every run, spread evenly over the split's layouts."""
     ids = layouts.split_ids(assets["config"], split)
@@ -92,16 +99,18 @@ class AppTrainer:
     def __init__(self, cfg, env, assets):
         self.cfg, self.env, self.assets = cfg, env, assets
         self.seeds, self.rovers = len(cfg.seeds), int(cfg.num_train_envs)
+        # Per seed, the first `rovers` of `drivers` train; the others only drive in evaluations and wait in between.
+        self.drivers = env.num // self.seeds
         self.total = int(cfg.num_env_steps)
         self.features = Features(cfg, assets["config"]["cell"])
         maps = make_maps(assets, float(cfg.task.outage_dbm))
         ranges = (assets["config"]["train"], *assets["starts"].shape[1:3], assets["rssi"].shape[1])
         self.learner = Learner(cfg, self.features, maps, ranges)
-        self.diagnostics = Diagnostics(cfg, self.features, maps, self.learner)
+        self.diagnostics = Diagnostics(cfg, self.features, self.learner)
         self.goal_rssi = goal_rssi(assets)
         self.count = self.base = self.updates = 0  # transitions of this run, inherited transitions, updates; per seed
         self.capacity = int(cfg.buffer.max_length)
-        self.splitter = EpisodeSplitter(env.num)
+        self.splitter = EpisodeSplitter(self.seeds * self.rovers)
         self.records, self.infos = [], []
         self.s = self.fresh = self.logs = None
         self._schedule()
@@ -129,11 +138,22 @@ class AppTrainer:
 
     # ------------------------------------------------------------ simulator <-> learner
 
-    def _jax(self, x):
-        return to_jax(x).reshape(self.seeds, self.rovers, *x.shape[1:])
+    def _training(self, x):
+        """The training rovers of a simulator array; [K * drivers, ...] -> [K, rovers, ...]."""
+        return x.reshape(self.seeds, self.drivers, *x.shape[1:])[:, : self.rovers]
 
-    def _torch(self, x):
-        return to_torch(x.reshape(self.env.num, *x.shape[2:]))
+    def _jax(self, x, everyone=False):
+        return to_jax(x.reshape(self.seeds, self.drivers, *x.shape[1:]) if everyone else self._training(x))
+
+    def _torch(self, x, idle=0.0):
+        """A learner array for every rover of the simulator; `idle` is the value for rovers that wait."""
+        import torch
+
+        x = to_torch(x)
+        if x.shape[1] < self.drivers:
+            rest = torch.as_tensor(idle, dtype=x.dtype, device=x.device)
+            x = torch.cat([x, rest.expand(self.seeds, self.drivers - x.shape[1], *x.shape[2:])], 1)
+        return x.reshape(self.env.num, *x.shape[2:])
 
     def _transition(self, state, action, step):
         after, _, reward, terminated, truncated = step
@@ -148,7 +168,7 @@ class AppTrainer:
 
     def _set_next(self, action, episodes, noise):
         self.action = action
-        self.inputs = [self._torch(x) for x in (action, episodes, noise)]
+        self.inputs = [self._torch(action, STAND), self._torch(episodes, PARKED), self._torch(noise)]
 
     # ------------------------------------------------------------ start, save, restore
 
@@ -163,7 +183,7 @@ class AppTrainer:
     def start(self):
         """First episodes and first action; then the evaluation at step 0."""
         episodes, noise = self.learner.start(self.s, jnp.arange(self.seeds))
-        self.state = self._jax(self.env.reset(self._torch(episodes), self._torch(noise)))
+        self.state = self._jax(self.env.reset(self._torch(episodes, PARKED), self._torch(noise)))
         if self.base:
             self.s, *nxt = self.learner.next_action(self.s, self.state, self.base)
         else:
@@ -226,7 +246,7 @@ class AppTrainer:
     def advance(self):
         """One control step of every rover and, once the replay is warm, 2 updates per new transition."""
         step = self.env.step(*self.inputs)
-        self.records.append(step[1])
+        self.records.append(self._training(step[1]).flatten(0, 1))
         transition, state = self._transition(self.state, self.action, step), self._jax(self.env.state)
         before = self.base + self.count
         stored = before + self.rovers
@@ -299,8 +319,8 @@ class AppTrainer:
     def rollout(self, queue, temperature, noise_seed, steps=None, scramble=False, keep=False):
         """Lets every rover drive its queue of episodes, then puts all training episodes back.
 
-        queue: [K * R, Q, 6]. Runs `steps` control steps, or until every queue is finished.
-        Returns (records [T, K * R, columns] on the host, transitions [K, T, R, ...] if keep)."""
+        queue: [K * drivers, Q, 6]. Runs `steps` control steps, or until every queue is finished.
+        Returns (records [T, K * drivers, columns] on the host, transitions [K, T, rovers, ...] if keep)."""
         import torch
 
         saved, queue = self.env.snapshot(), torch.as_tensor(np.asarray(queue), device=self.env.device)
@@ -308,8 +328,8 @@ class AppTrainer:
             self.env.num, dtype=torch.long, device=self.env.device
         )
         noise_key, size = jax.random.PRNGKey(noise_seed), min(self.base + self.count, self.capacity)
-        first = jnp.tile(jax.random.normal(jax.random.fold_in(noise_key, 2**31 - 1), (self.rovers,)), (self.seeds, 1))
-        state = self._jax(self.env.reset(queue[:, 0], self._torch(first)))
+        first = jnp.tile(jax.random.normal(jax.random.fold_in(noise_key, 2**31 - 1), (self.drivers,)), (self.seeds, 1))
+        state = self._jax(self.env.reset(queue[:, 0], self._torch(first)), everyone=True)
         records, transitions = [], []
         for t in range(steps or queue.shape[1] * int(self.cfg.task.max_steps)):
             args = (self.s, state, self.count, t, float(temperature), noise_key)
@@ -317,9 +337,10 @@ class AppTrainer:
             step = self.env.step(self._torch(action), queue[rover, (turn + 1) % queue.shape[1]], self._torch(noise))
             records.append(step[1])
             if keep:
-                transitions.append(self._transition(state, action, step))
+                mine = lambda x: x[:, : self.rovers]
+                transitions.append(self._transition(mine(state), mine(action), step))
             turn = turn + (step[3] | step[4])
-            state = self._jax(self.env.state)
+            state = self._jax(self.env.state, everyone=True)
             if steps is None and t % 50 == 49 and bool((turn >= queue.shape[1]).all()):
                 break
         records = torch.stack(records).cpu().numpy()
@@ -330,16 +351,17 @@ class AppTrainer:
         """Deterministic policy on fixed episodes. Returns each seed's per-episode table."""
         n = int(self.cfg.num_eval_episodes if split == "heldout" else self.cfg.checks.train_layout_episodes)
         episodes = eval_episodes(self.cfg, self.assets, split, n)
-        turns = -(-n // self.rovers)
-        ids = np.arange(self.rovers)[:, None] + self.rovers * np.arange(turns)  # rover r drives r, r + R, ...
+        cars = self.drivers
+        turns = -(-n // cars)
+        ids = np.arange(cars)[:, None] + cars * np.arange(turns)  # rover r drives episodes r, r + cars, ...
         queue = np.tile(episodes[ids % n], (self.seeds, 1, 1))
         records, _ = self.rollout(queue, 0.0, EVAL_STREAM, scramble=scramble)
         tables = []
         for i, log in enumerate(self.logs):
-            rows, starts, rovers = EpisodeSplitter(self.rovers).add(records[:, i * self.rovers : (i + 1) * self.rovers])
+            rows, starts, rovers = EpisodeSplitter(cars).add(records[:, i * cars : (i + 1) * cars])
             table = episode_table(rows, starts, self.cfg.task, self.goal_rssi)
             order = np.arange(len(starts)) - np.searchsorted(rovers, rovers)  # how many this rover drove before
-            episode = rovers + self.rovers * order
+            episode = rovers + cars * order
             chosen = (order < turns) & (episode < n)
             table = {k: v[chosen] for k, v in {**table, "episode": episode}.items()}
             if len(table["episode"]) != n:
@@ -359,7 +381,7 @@ class AppTrainer:
         if self.count in self.snapshots:
             self.evaluate("heldout", "eval_scrambled", scramble=True)
         steps = int(self.cfg.checks.heldout_steps)
-        draws = jax.vmap(lambda key: self.learner.draw(jax.random.fold_in(key, 1000 + k), (self.rovers, 32)))(
+        draws = jax.vmap(lambda key: self.learner.draw(jax.random.fold_in(key, 1000 + k), (self.drivers, 32)))(
             self.s.data_key
         )
         _, heldout = self.rollout(draws.reshape(self.env.num, 32, 6), 1.0, EVAL_STREAM + 1 + k, steps=steps, keep=True)
@@ -414,7 +436,7 @@ def session(cfg):
     first = run_dir(cfg, cfg.seeds[0])
     state_root = first.parent / "_groups" / f"{first.name}_x{'-'.join(str(x) for x in cfg.seeds)}"
     device = "cuda:0" if jax.default_backend() == "gpu" else "cpu"
-    with simulation(cfg, assets, len(cfg.seeds) * int(cfg.num_train_envs), device) as env:
+    with simulation(cfg, assets, scene_size(cfg), device) as env:
         trainer = AppTrainer(cfg, env, assets)
         latest = latest_state_dir(state_root)
         if latest is not None:

@@ -119,18 +119,32 @@ class Learner:
         self.rovers = int(cfg.num_train_envs)
         self.updates = int(cfg.updates_per_interaction_step) * self.rovers
         self.reference = int(cfg.diagnostics.kl_reference_size)
-        over_seeds = lambda f, axes, **kw: jax.jit(jax.vmap(f, in_axes=axes), **kw)
         # Counters are not mapped: under vmap a mapped counter would turn the core's lax.cond (per-sample actor
         # gradients every 30 updates) into a select that computes both sides every time.
-        self.step = over_seeds(self._step, (0, 0, 0, None, None, None), donate_argnums=0)
-        self.collect = over_seeds(self._collect, (0, 0, 0, None, None), donate_argnums=0)
+        over_seeds = self.over_seeds
+        self.step = over_seeds(self._step, (0, 0, 0, None, None, None), donate_argnums=1)
+        self.collect = over_seeds(self._collect, (0, 0, 0, None, None), donate_argnums=1)
         self.start = over_seeds(self._start, (0, 0))
         self.churn_reference = over_seeds(self._churn_reference, (0, None, None))
         self.kl_reference = over_seeds(self._kl_reference, (0, None, None))
         self.next_action = over_seeds(self._next_action, (0, 0, None))
         self.act = over_seeds(self._act, (0, 0, None, None, None, None))
         self.act_scrambled = over_seeds(self._act_scrambled, (0, 0, None, None, None, None, None))
-        self.fit_critic = jax.jit(jax.vmap(self._fit_critic, in_axes=(0, None, None, None)), static_argnums=3)
+        self.fit_critic = over_seeds(self._fit_critic, (0, None, None, None), static_argnums=4)
+
+    def over_seeds(self, f, axes, **options):
+        """jit(vmap(f)). The maps (100 MB) go in as argument 0: as a closure XLA would compile them into every program,
+        which makes compiling slow and gives every environment its own entries in the compile cache."""
+
+        def call(maps, *args):
+            kept, self.maps = self.maps, maps
+            try:
+                return jax.vmap(f, in_axes=axes)(*args)
+            finally:
+                self.maps = kept
+
+        compiled = jax.jit(call, **options)
+        return lambda *args: compiled(self.maps, *args)
 
     # ------------------------------------------------------------ state
 
@@ -266,12 +280,12 @@ class Learner:
         for part in (ACT, tag, t):
             key = jax.random.fold_in(key, part)
         action = s.actor(observations=self.normalized(s, state), temperature=temperature).sample(seed=key)
-        return action, jax.random.normal(jax.random.fold_in(noise_key, t), (self.rovers, 2))
+        return action, jax.random.normal(jax.random.fold_in(noise_key, t), (state.shape[0], 2))
 
     def _act_scrambled(self, s, state, tag, t, temperature, noise_key, size):
         """_act with every rover's RSSI history replaced by the history of a random replay state."""
         key = jax.random.fold_in(jax.random.fold_in(jax.random.fold_in(s.data_key, SCRAMBLE), tag), t)
-        donor = s.replay["state"][jax.random.randint(key, (self.rovers,), 0, size)]
+        donor = s.replay["state"][jax.random.randint(key, (state.shape[0],), 0, size)]
         for name in ("rssi", "count"):
             cols = self.features.slices[name]
             state = state.at[:, cols].set(donor[:, cols])
