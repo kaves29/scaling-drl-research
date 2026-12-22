@@ -29,7 +29,7 @@ spec:
           set -euo pipefail
           export DEBIAN_FRONTEND=noninteractive
           apt-get update -qq
-          apt-get install -y -qq --no-install-recommends ca-certificates git python3.12 python3.12-venv util-linux libatomic1 libllvm18 libegl1 libgl1 libglfw3 libx11-6 libxext6 >/dev/null
+          apt-get install -y -qq --no-install-recommends ca-certificates git python3.12 python3.12-venv util-linux libatomic1 libgomp1 libquadmath0 libllvm18 libegl1 libgl1 libglfw3 libx11-6 libxext6 >/dev/null
           git clone -q https://github.com/kaves29/scaling-drl-research /opt/repo
           git -C /opt/repo checkout -q --detach ${SHA}
           cd /opt/repo/main
