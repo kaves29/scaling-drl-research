@@ -30,4 +30,10 @@ peer = S.new_state_dir(root, 0); (peer / "f").write_text("y"); (root / "LATEST")
 mine = S.new_state_dir(root, 0); (mine / "f").write_text("z")
 H.safe_commit(root, mine)
 assert (root / "LATEST").read_text() == mine.name and mine.exists() and not old.exists()
+seen = {}
+w = H.restart_init(lambda *a, **kw: seen.update(kw))
+w(project="Experiment-3-Pilot-2A", id="a" * 24, name="dog-run-s1-D2W512-cp01-x"); first = dict(seen)
+assert first["id"] != "a" * 24 and first["name"].endswith("-restart1") and len(first["id"]) == 24
+w(project="Experiment-3-Pilot-2A", id="a" * 24, name="dog-run-s2-D2W512-cp01-x"); assert seen["id"] == "a" * 24
+w(project="Experiment-3-Pilot-2A", id="a" * 24, name="dog-run-s1-D2W512-cp01-x"); assert seen == first
 print("OK")

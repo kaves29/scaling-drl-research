@@ -109,7 +109,25 @@ def safe_commit(root, path, keep_previous=False):
                 time.sleep(1)  # an orphan left here is removed by a later commit
 
 
+RESTART_PREFIX = "dog-run-s1-D2W512-"  # parent regenerated 2026-12-21; checkpoint hash differs from the old W&B runs
+RESTART_TAG = "restart1"
+
+
+def restart_init(init):
+    """Give the regenerated dog-run seed 1 small parent its own W&B runs; old runs stay untouched."""
+    def wrapped(*a, **kw):
+        name = kw.get("name") or ""
+        if kw.get("id") and name.startswith(RESTART_PREFIX) and str(kw.get("project", "")).startswith("Experiment-3-Pilot-2"):
+            import hashlib
+            kw["id"] = hashlib.sha256((kw["id"] + ":" + RESTART_TAG).encode()).hexdigest()[:24]
+            kw["name"] = name + "-" + RESTART_TAG
+        return init(*a, **kw)
+    return wrapped
+
+
 def install():
+    import wandb
+    wandb.init = restart_init(wandb.init)
     import infra.nrp.exp3_pilot2_pool as pool
     import experiments.exp12.state as state
     import experiments.exp12.trainer as trainer
