@@ -38,6 +38,14 @@ export PYTHON=/abs/envs/app/bin/python RADIO_PYTHON=/abs/envs/radio/bin/python
 The core JAX pins (`jax 0.4.34`, `flax 0.8.4`, `optax 0.2.3`) are unchanged. Isaac Lab needs newer versions of NumPy,
 Gymnasium, Hydra and OmegaConf than the core environment, so the two studies cannot share one environment.
 
+To copy the code to a cluster without the repository, make one archive. It holds every folder the scripts need and the commit:
+
+```bash
+bash scripts/app/bundle.sh /abs/app_study.tar.gz      # then there: tar xzf app_study.tar.gz && cd app_study
+```
+
+A single script copied alone does not work. A run needs no internet, except for W&B.
+
 ## Run it, in this order
 
 **1. Preflight.** On one node of every GPU type, before anything else (about 2 minutes after the first compile):
@@ -77,12 +85,17 @@ Take the `k` with the lowest `gpu_hours_per_run` that fits in memory, and write 
 `configs/app/studies.yaml`. **Check the budget here:** the 900 runs cost about 756 full runs. At 4,000 GPU hours one full run
 may cost at most 5.3 hours.
 
+Then find the number of processes per GPU: start the best line `W` times at the same moment and divide its
+`gpu_hours_per_run` by `W`. More seeds in one process are usually better than more processes, because they share one simulator.
+`--overrides evaluation_rovers=16` switches the parallel evaluations off; use it if it gives fewer `gpu_hours_per_run`.
+Choose one value for all runs.
+
 **5. Reward sweep** (development seeds). It compares outage cost 0.1 / 0.3 / 1.0 and collision cost 2 / 5 / 10.
 
 ```bash
 $PYTHON scripts/app/manifest.py build --study reward_sweep --out /abs/jobs/reward_sweep.jsonl \
   --overrides assets_root=/abs/assets --overrides results_root=/abs/results
-$PYTHON scripts/app/manifest.py run --jobs /abs/jobs/reward_sweep.jsonl --shard 0/1
+$PYTHON scripts/app/manifest.py run --jobs /abs/jobs/reward_sweep.jsonl --workers 1
 $PYTHON -m application.analysis --results-root /abs/results --out /abs/analysis
 ```
 
@@ -101,8 +114,14 @@ for study in exp1 oracle; do
 done
 ```
 
-`build` stops if the study does not have exactly its number of runs. Then submit, one GPU per shard:
-Delta: `scripts/app/delta_job.sbatch`. NRP: `scripts/app/nrp_job.yaml` (fill in the `<...>` fields first).
+`build` stops if the study does not have exactly its number of runs. Then submit.
+
+- **NRP:** `scripts/app/nrp_job.yaml` (fill in the `<...>` fields first). 10 pods with 1 GPU each; each pod starts `WORKERS`
+  processes. All of them take the next free run from the same two job files until none is left.
+- **Delta:** `scripts/app/delta_job.sbatch`. The same queue, but every array task gets its own part of the list.
+
+What the queue does, in `<results>/<project>/_claims/`: a `.lock` file per run (no two processes can train one run), a `.log`
+with the output, and `.failures.jsonl`. A job that fails 3 times in a pod is left to the next pod. `status` lists what is missing.
 
 **8. Pilots.** `pilot2` can start at any time. `pilot1` and `pilot3` need finished Experiment 1 runs: `pilot3` the symmetric
 D2W512 and D4W1536 runs, `pilot1` those two sizes with all four inputs, both for seeds 1-3. Use the same `build` and `run`.
@@ -116,16 +135,19 @@ $PYTHON -m application.analysis --results-root /abs/results --out /abs/analysis
 
 ## If something stops
 
-- Start the same shard again. Finished runs are skipped; an interrupted one goes on from its last save (every 100k
+- Start the same command again. Finished runs are skipped; an interrupted one goes on from its last save (every 100k
   transitions). The learner continues exactly; GPU physics can differ in the last digits, so a resumed run is not bit-exact.
-- Do not build a study again with another seed grouping while its jobs run. Two processes could train the same seed.
+- Do not build a study again with another seed grouping while its jobs run. Runs are safe, but a half-finished group must
+  start from the beginning in another group.
 - A run is complete only when its directory has a `DONE` file.
 
 ## What each run saves
 
 `<results_root>/<W&B project>/<run name>/`: `run_metadata.json` (config, commit, versions, map hashes), `metrics.jsonl`
 (everything that goes to W&B), `eval/` (every step of every evaluation episode), `checks/` (raw arrays of the 5 checks),
-`snapshots/` (weights at 50% and 100%, and the whole replay). **A full run needs about 0.25 GB; plan about 0.25 TB.**
+`snapshots/` (weights at 50% and 100%, and the whole replay). 
+**Disk space per full run: 0.5 GB with D2W512, 2.4 GB with D4W1024, 5.1 GB with D4W1536.** Experiment 1 with the oracle needs about
+1.6 TB, all studies about 2.2 TB. Most of it is the critic's optimiser state in the two snapshots, which no pilot reads.
 
 | Keys | Meaning |
 |---|---|
@@ -141,8 +163,32 @@ $PYTHON -m application.analysis --results-root /abs/results --out /abs/analysis
 | `teaching/*` | change of Q when one input is scrambled; size of dQ/da; bias of Q |
 | `data/*` | what the replay contains |
 
-"Outage" uses the noisy reading, as the reward does. The `true_...` keys use the signal without noise. V needs a second
-seed in the same process; with `seeds_per_process: 1` those keys are empty.
+"Outage" uses the noisy reading, as the reward does. The `true_...` keys use the signal without noise. V is the
+replay of another seed of the same condition at the same point: the next seed in the process or, with one seed per process,
+the nearest earlier seed whose files exist (`supplementary/validation_seed` says which). With one seed per process the first
+seed of every condition finds none, so its V keys are empty (NaN).
+
+## Speed: what was done, and what needs a decision
+
+Measured on one CPU core (no GPU was available), before and after:
+
+| Part | Before | After |
+|---|---|---|
+| Simulator, one control step, 16 rovers | 29.2 ms | 17.6 ms |
+| Control step with toy networks, 250 layouts (simulator + learner) | 75 ms | 50 ms |
+| Control steps for all evaluations and checks of one run (upper limit) | 37,600 | 10,600 |
+| One evaluation (toy length) | 12.1 s | 5.6 s |
+| First update step, empty / warm compile cache, 250 layouts | 39 s / 14 s | 14 s / 7 s |
+| Compile cache on disk (one environment) | 310 MB | 3.6 MB, shared by all environments |
+| Memory of the process, 250 layouts | 5.2 GB | 2.1 GB |
+
+How: the 10 physics steps are one captured call; the reset code runs only when an episode ended; 50 rovers per seed drive
+the evaluation episodes at once; the maps are not compiled into the programs; snapshots are written in the background; the
+ground plane is a local file. Motion is identical to before (compared number by number over 160 steps with collisions).
+
+These would be faster but change the study, so they were **not** done: acting with the policy from one step earlier (simulator
+and learner could then overlap), fewer evaluations or shorter checks, more training rovers, leaving the critic's optimiser
+state out of the snapshots (half the snapshot size).
 
 ## Choices the owner should check
 
@@ -156,7 +202,8 @@ The reward costs, the sensor noise and these start values were not fixed by the 
   environment so that 25% of the area is dead on average. It comes out low (-10 to -24 dBm), as a stand-in for longer links.
   Of 8 possible base stations per layout, the 4 that best fit the 10-40% range are kept.
 - **Sensors.** Scan at 0.2 m height; critic map crops of 4 m x 4 m.
-- **Evaluation.** 50 held-out layouts x 1 fixed episode, the same for every run.
+- **Evaluation.** 50 held-out layouts x 1 fixed episode, the same for every run. 50 rovers per seed drive them at the same
+  time; only 16 rovers train.
 - **Pilot 3.** It evaluates every 10k transitions. The branch critics start from the seed's own initial weights.
 
 ## Borrowed code
