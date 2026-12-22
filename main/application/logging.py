@@ -106,6 +106,9 @@ class RunLog:
             build_run_metadata(config.as_dict(self.cfg), identity, launch),
             self.dir / RUN_METADATA_FILENAME,
         )
+        commit = config.CONFIG_DIR.parent / "COMMIT"  # written by scripts/app/bundle.sh
+        if metadata["code"]["commit"] is None and commit.exists():
+            metadata["code"]["commit"] = metadata["launches"][0]["commit"] = commit.read_text().strip()
         stored = load_run_metadata(path) if resumed else None
         if stored is not None:
             check_resume_matches(stored, metadata, where=str(self.dir))

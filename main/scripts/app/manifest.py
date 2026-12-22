@@ -1,19 +1,26 @@
 """Lists, runs and checks the jobs of a study (configs/app/studies.yaml).
 
     python scripts/app/manifest.py build  --study exp1 --out /abs/jobs/exp1.jsonl [--seeds-per-process D2W512=5 ...]
-    python scripts/app/manifest.py run    --jobs /abs/jobs/exp1.jsonl --shard 0/45
+    python scripts/app/manifest.py run    --jobs /abs/jobs/exp1.jsonl /abs/jobs/oracle.jsonl [--workers 4]
     python scripts/app/manifest.py status --jobs /abs/jobs/exp1.jsonl
 
-One line = one process = one condition with a few seeds. `run` works through every n-th job; a finished job is
-skipped and an interrupted one resumes, so after a failure start the same shard again. Shards of one file never
-overlap. Do not build a study with another grouping while its jobs run: two processes could train the same seed.
+One line = one process = one condition with a few seeds. `run` starts --workers processes that share the GPU and take
+the next free job of the whole list until none is left. Any number of pods may work on the same files at the same time:
+every run is claimed with a file lock in <results>/<project>/_claims (also its log and its failures). Finished jobs are
+skipped, interrupted ones resume. The filesystem must support flock between nodes (CephFS does); where it does not, give
+every pod its own part of the list with --shard i/n.
+The queue follows the claim queue of the core study (branch exp2-official, experiments/exp12/official_exp2_queue.py).
 """
 
 import argparse
+import fcntl
 import itertools
 import json
+import socket
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -23,6 +30,7 @@ from omegaconf import OmegaConf  # noqa: E402
 from application import config  # noqa: E402
 
 MAIN = Path(__file__).resolve().parents[2]
+MAX_FAILURES = 3  # of one job in one `run` call
 
 
 def study_jobs(plan, name, seeds_per_process, extra=()):
@@ -92,34 +100,99 @@ def build(args):
     print(f"[manifest] {args.study}: {expected} runs in {len(jobs)} jobs -> {out}")
 
 
+def claim(job):
+    """Exclusive locks on all runs of a job, or None if another worker holds one. A lock ends with the processes that
+    hold it (also when they are killed), so an interrupted run is free again and resumes from its last save."""
+    locks = []
+    for path in sorted(Path(p) for p in job["runs"]):
+        folder = path.parent / "_claims"
+        folder.mkdir(parents=True, exist_ok=True)
+        locks.append((folder / f"{path.name}.lock").open("a"))
+        try:
+            fcntl.flock(locks[-1], fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            release(locks)
+            return None
+    return locks
+
+
+def release(locks):
+    for lock in locks:
+        lock.close()
+
+
+def complete(job):
+    return all(finished(Path(p)) for p in job["runs"])
+
+
+def launch(job, locks):
+    """Runs one job in its own process, which shares the locks: they outlive this worker if only the worker dies."""
+    first = Path(job["runs"][0])
+    command = [
+        sys.executable,
+        "run.py",
+        "--experiment",
+        job["experiment"],
+        "--config_name",
+        job["config"],
+        *itertools.chain(*(("--overrides", x) for x in job["overrides"])),
+    ]
+    with (first.parent / "_claims" / f"{first.name}.log").open("ab") as log:
+        return subprocess.run(
+            command, cwd=MAIN, stdout=log, stderr=subprocess.STDOUT, pass_fds=[x.fileno() for x in locks]
+        ).returncode
+
+
+def work(jobs, failures, start=launch):
+    """One worker: claims and runs unfinished jobs until none is free. Jobs that failed here go to the back of the
+    queue, and after MAX_FAILURES they are left to the next pod."""
+    while True:
+        for i in sorted(range(len(jobs)), key=lambda i: failures[i]):  # stable: otherwise the order of the files
+            if failures[i] >= MAX_FAILURES or complete(jobs[i]):
+                continue
+            locks = claim(jobs[i])
+            if locks is not None:
+                break
+        else:
+            return
+        try:
+            if complete(jobs[i]):  # finished by another worker between the check and the claim
+                continue
+            first = Path(jobs[i]["runs"][0])
+            print(f"[manifest] start {first.name} (seeds {jobs[i]['seeds']})", flush=True)
+            code = start(jobs[i], locks)
+            if code == 0 and complete(jobs[i]):
+                print(f"[manifest] done {first.name}", flush=True)
+                continue
+            failures[i] += 1
+            row = {"time": datetime.now(timezone.utc).isoformat(), "host": socket.gethostname(), "exit": code}
+            with (first.parent / "_claims" / f"{first.name}.failures.jsonl").open("a") as record:
+                record.write(json.dumps(row) + "\n")
+            print(f"[manifest] FAILED {first.name}: exit {code}, {failures[i]} of {MAX_FAILURES}", flush=True)
+        finally:
+            release(locks)
+
+
+def read_jobs(paths):
+    return [json.loads(x) for path in paths for x in Path(path).read_text().splitlines()]
+
+
 def run(args):
     index, count = (int(x) for x in args.shard.split("/"))
-    if not 0 <= index < count:
-        raise SystemExit(f"--shard {args.shard}: use 0/n ... n-1/n")
-    jobs, failed = [json.loads(x) for x in Path(args.jobs).read_text().splitlines()][index::count], 0
-    for i, job in enumerate(jobs):
-        if all(finished(Path(p)) for p in job["runs"]):
-            print(f"[manifest] job {i + 1}/{len(jobs)} is complete; skipped", flush=True)
-            continue
-        command = [
-            sys.executable,
-            "run.py",
-            "--experiment",
-            job["experiment"],
-            "--config_name",
-            job["config"],
-            *itertools.chain(*(("--overrides", x) for x in job["overrides"])),
-        ]
-        print(f"[manifest] job {i + 1}/{len(jobs)}: {' '.join(job['overrides'])}", flush=True)
-        # One failing condition must not stop the others; the exit status still reports it.
-        failed += subprocess.run(command, cwd=MAIN).returncode != 0
-    raise SystemExit(
-        f"[manifest] {failed} of {len(jobs)} jobs failed; start this shard again to retry" if failed else 0
-    )
+    if not 0 <= index < count or args.workers < 1:
+        raise SystemExit("use --shard 0/n ... n-1/n and at least 1 worker")
+    jobs = read_jobs(args.jobs)[index::count]
+    failures = [0] * len(jobs)
+    with ThreadPoolExecutor(args.workers) as pool:
+        for worker in [pool.submit(work, jobs, failures) for _ in range(args.workers)]:
+            worker.result()
+    print("[manifest] no free jobs left", flush=True)
+    lost = sum(n >= MAX_FAILURES for n in failures)
+    raise SystemExit(f"[manifest] {lost} jobs failed {MAX_FAILURES} times here; see _claims/" if lost else 0)
 
 
 def status(args):
-    jobs = [json.loads(x) for x in Path(args.jobs).read_text().splitlines()]
+    jobs = read_jobs(args.jobs)
     missing = [p for job in jobs for p in job["runs"] if not finished(Path(p))]
     print(f"[manifest] {sum(len(j['runs']) for j in jobs) - len(missing)} finished, {len(missing)} missing")
     for path in missing if args.verbose else []:
@@ -135,10 +208,11 @@ if __name__ == "__main__":
     b.add_argument("--seeds-per-process", nargs="*", default=[], metavar="CRITIC=K")
     b.add_argument("--overrides", action="append", default=[], help="added to every job, e.g. results_root=/abs/path")
     r = commands.add_parser("run")
-    r.add_argument("--jobs", required=True)
+    r.add_argument("--jobs", required=True, nargs="+")
+    r.add_argument("--workers", type=int, default=1, help="jobs at the same time on this GPU")
     r.add_argument("--shard", default="0/1", metavar="INDEX/COUNT")
     s = commands.add_parser("status")
-    s.add_argument("--jobs", required=True)
+    s.add_argument("--jobs", required=True, nargs="+")
     s.add_argument("--verbose", action="store_true", help="list the missing runs")
     args = parser.parse_args()
     {"build": build, "run": run, "status": status}[args.command](args)

@@ -1,4 +1,6 @@
-# Application study on NRP: an indexed Job; one pod = one GPU = one shard of a job file.
+# Application study on NRP: an indexed Job; one pod = one GPU = WORKERS processes that take runs from one shared queue.
+# All pods read the same job files and claim runs with file locks on the shared volume, so no run starts twice, a pod
+# that dies frees its runs, and a new pod continues them from their last save.
 # NOT applied by anyone yet; the owner approves every submission. Fill in every <...> field first.
 # Every pod must land on a node with NVIDIA driver 595 or newer. On 2026-12-22 the node labels showed 884 GPUs with
 # 595.58.03 or newer, 175 on 580.x (too old) and 81 without a label. Keep the driver rule below; preflight.sh checks
@@ -10,8 +12,8 @@ metadata:
   namespace: <namespace>
 spec:
   completionMode: Indexed
-  completions: <number of shards>
-  parallelism: <pods at the same time>
+  completions: 10                # pods; every pod works until the queue is empty
+  parallelism: 10
   backoffLimitPerIndex: 3        # a pod that fails or is evicted starts again and resumes
   template:
     spec:
@@ -30,8 +32,9 @@ spec:
       - name: app-study
         image: <image@sha256:digest>   # needs glibc 2.34 or newer (Ubuntu 22.04+) and the application environment
         env:
-        - {name: JOBS, value: /data/app-study/jobs/<study>.jsonl}
-        - {name: SHARDS, value: "<number of shards>"}
+        - {name: JOBS, value: "/data/app-study/jobs/exp1.jsonl /data/app-study/jobs/oracle.jsonl"}
+        - {name: WORKERS, value: "<processes per GPU, from the benchmark>"}
+        - {name: EXP12_JAX_CACHE_ROOT, value: /data/app-study/jax_cache}   # compiled once per GPU model, for all pods
         - {name: PYTHON, value: <application environment>/bin/python}
         - {name: PYTHONUNBUFFERED, value: "1"}
         - {name: OMP_NUM_THREADS, value: "4"}
@@ -43,12 +46,14 @@ spec:
         args:
         - |
           set -euo pipefail
-          cd /data/repo/main && mkdir -p "$WANDB_DIR"
+          cd /data/app-study/app_study   # unpacked from scripts/app/bundle.sh
+          mkdir -p "$WANDB_DIR"
+          export WARP_CACHE_PATH="/data/app-study/warp_cache/$JOB_COMPLETION_INDEX"   # not shared: pods must not collide
           bash scripts/app/preflight.sh --quick
-          "$PYTHON" scripts/app/manifest.py run --jobs "$JOBS" --shard "$JOB_COMPLETION_INDEX/$SHARDS"
+          "$PYTHON" scripts/app/manifest.py run --jobs $JOBS --workers "$WORKERS"
         resources:
-          limits: {nvidia.com/gpu: 1, cpu: "8", memory: 64Gi}
-          requests: {nvidia.com/gpu: 1, cpu: "8", memory: 64Gi}
+          limits: {nvidia.com/gpu: 1, cpu: "16", memory: 64Gi}      # start: about 2 CPUs and 10 GB per process
+          requests: {nvidia.com/gpu: 1, cpu: "16", memory: 64Gi}
         volumeMounts:
         - {name: data, mountPath: /data}
       volumes:

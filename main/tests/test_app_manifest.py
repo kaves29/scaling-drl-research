@@ -1,6 +1,11 @@
 """Application study: every study has exactly its runs, whatever the seed grouping."""
 
 import importlib.util
+import json
+import multiprocessing
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -67,3 +72,68 @@ def test_experiment_1_and_the_pilots_share_every_other_setting():
         "buffer",
         "env",
     }
+
+
+FAKE_RUN = """
+import json, pathlib, sys, time
+job = json.loads(sys.argv[1])
+for path in map(pathlib.Path, job["runs"]):
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "running").open("x").close()  # fails if another process trains this run
+    with (path / "starts").open("a") as f:
+        f.write("x")
+time.sleep(0.05)
+crash = job.get("crash", 0) >= len((path / "starts").read_text())
+for path in map(pathlib.Path, job["runs"]):
+    (path / "running").unlink()
+    if not crash:
+        (path / "DONE").touch()
+sys.exit(crash)
+"""
+
+
+def fake_launch(job, locks):
+    return subprocess.run(
+        [sys.executable, "-c", FAKE_RUN, json.dumps(job)], pass_fds=[x.fileno() for x in locks]
+    ).returncode
+
+
+def pod(jobs):
+    """One pod with two workers, in its own process."""
+    failures = [0] * len(jobs)
+    with ThreadPoolExecutor(2) as pool:
+        for worker in [pool.submit(manifest.work, jobs, failures, fake_launch) for _ in range(2)]:
+            worker.result()
+    return failures
+
+
+def test_pods_share_one_queue(tmp_path):
+    run = lambda i: str(tmp_path / "project" / f"run{i}")
+    jobs = [{"seeds": [i], "runs": [run(i)]} for i in range(12)]
+    jobs[3]["crash"] = 1  # fails once, then works
+    jobs[5]["crash"] = 99  # always fails
+    regrouped = [{"seeds": [i, i + 1], "runs": [run(i), run(i + 1)]} for i in range(6, 12, 2)]
+    pods = [
+        multiprocessing.get_context("fork").Process(target=pod, args=(x,)) for x in (jobs, jobs, jobs[:6] + regrouped)
+    ]
+    [p.start() for p in pods]
+    [p.join(60) for p in pods]
+    assert [p.exitcode for p in pods] == [0, 0, 0]
+    starts = [len((Path(run(i)) / "starts").read_text()) for i in range(12)]
+    assert starts[3] == 2 and 3 <= starts[5] <= 9
+    assert all((Path(run(i)) / "DONE").exists() for i in range(12) if i != 5)
+    assert all(n == 1 for i, n in enumerate(starts) if i < 6 and i not in (3, 5))
+    failed = (tmp_path / "project/_claims/run5.failures.jsonl").read_text().splitlines()
+    assert len(failed) == starts[5] and json.loads(failed[0])["exit"] == 1
+
+
+def test_a_claim_ends_with_the_processes_that_hold_it(tmp_path):
+    job = {"seeds": [1], "runs": [str(tmp_path / "project" / "run1")]}
+    locks = manifest.claim(job)
+    assert manifest.claim(job) is None
+    child = subprocess.Popen(["sleep", "60"], pass_fds=[x.fileno() for x in locks])
+    manifest.release(locks)  # the worker is gone, its training process is not
+    assert manifest.claim(job) is None
+    child.kill()
+    child.wait()
+    assert manifest.claim(job) is not None
