@@ -24,7 +24,7 @@ actor's RSSI history). Every setting is in `configs/app/base.yaml`, with a comme
 
 ## Set up
 
-Two Python 3.12 environments. The simulator needs glibc 2.34 or newer and an NVIDIA driver 595.58.03 or newer.
+Two Python 3.12 environments. The simulator needs glibc 2.34 or newer and an NVIDIA driver 580.178.04 or newer.
 Run everything from `main/`.
 
 ```bash
@@ -54,8 +54,8 @@ A single script copied alone does not work. A run needs no internet, except for 
 bash scripts/app/preflight.sh
 ```
 
-It must end with `[preflight] OK`. It fails on a driver older than 595.58.03. What we know so far: Delta A100-SXM4-40GB has
-driver 595.112.13; NRP A10 and L4 pods have 620.70.10. On NRP 175 GPUs still have 580.x and 81 have no label, so the job
+It must end with `[preflight] OK`. It fails on a driver older than 580.178.04. What we know so far: Delta A100-SXM4-40GB has
+driver 595.112.13; NRP A10 and L4 pods have 620.70.10. On NRP 175 GPUs have 580.x (preflight.sh rejects a 580 older than 580.178.04) and 81 have no label, so the job
 template must keep its driver rule. Delta's other GPU partitions were not checked.
 
 **2. Layouts and radio maps.** Once. Every run must use the same files (each run records their hashes).

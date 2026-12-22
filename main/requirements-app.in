@@ -1,5 +1,5 @@
 --extra-index-url https://download.pytorch.org/whl/cu126
-# Application study, simulator + learner environment (Python 3.12, NVIDIA driver >= 595.58.03, glibc >= 2.34).
+# Application study, simulator + learner environment (Python 3.12, NVIDIA driver >= 580.178.04, glibc >= 2.34).
 # The JAX, flax and optax pins are the core study's. Regenerate the lock with the command in requirements-app.txt.
 isaaclab==3.1.0
 torch==2.11.0+cu126

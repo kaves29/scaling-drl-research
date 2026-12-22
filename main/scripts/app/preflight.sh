@@ -6,7 +6,7 @@
 #     bash scripts/app/preflight.sh --quick      only the glibc, driver and library checks (start of every job)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-MIN_DRIVER=595.58.03   # Isaac Lab 3.1.0
+MIN_DRIVER=580.178.04  # tested: simulator + learner ran on a T4 with this driver (Isaac Lab documents 595.58.03 for CUDA 13)
 MIN_GLIBC=2.34         # an Isaac Lab dependency (ovstorage) ships only manylinux_2_34 wheels
 PYTHON="${PYTHON:-python}"
 
