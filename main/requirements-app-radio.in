@@ -1,0 +1,6 @@
+# Application study, radio-map environment (Python 3.12): Sionna RT only, no simulator, no JAX.
+sionna-rt==2.2.1
+hydra-core==1.3.2
+omegaconf==2.3.0
+scipy
+trimesh

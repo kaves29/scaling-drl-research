@@ -1,0 +1,10 @@
+env_type: 'isaac'
+env_name: 'app_e1_open'
+generator: 'open_clutter'
+params: {obstacles: [10, 16], box_side: [0.5, 1.5], cylinder_radius: [0.2, 0.5], cylinder_share: 0.4, height: 1.5, materials: [brick, metal]}
+
+num_train_envs: 16             # rovers per seed, the same for every condition (start)
+num_env_steps: ${num_env_steps}
+action_repeat: 1
+max_episode_steps: ${task.max_steps}
+episodic: true                 # goal and collision end an episode, so the critic is a clipped pair

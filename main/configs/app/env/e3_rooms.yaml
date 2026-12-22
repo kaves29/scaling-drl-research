@@ -1,0 +1,10 @@
+env_type: 'isaac'
+env_name: 'app_e3_rooms'
+generator: 'rooms'
+params: {min_room: 2.4, wall: 0.15, door: [0.9, 1.2], extra_doors: 0.3, height: 2.5, materials: [concrete, brick, plasterboard, wood, glass]}
+
+num_train_envs: 16             # rovers per seed, the same for every condition (start)
+num_env_steps: ${num_env_steps}
+action_repeat: 1
+max_episode_steps: ${task.max_steps}
+episodic: true                 # goal and collision end an episode, so the critic is a clipped pair

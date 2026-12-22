@@ -1,0 +1,168 @@
+# @package _global_
+##################################################################################
+# Application study (EchoCritic rover). Every start value lives here.
+# "start" = a start value the owner may change; "owner" = set by the owner.
+##################################################################################
+project_name: 'echocritic_app_dev'
+exp_name: 'app'
+run_role: 'dev'                # official | dev. Official seeds are 1-10; dev and benchmark seeds are 101+
+server: 'local'
+assets_root: null              # layouts and radio maps; null = <main>/results/app_assets
+results_root: null             # one directory per run; null = <main>/results/app
+
+seeds: [101]                   # all seeds of one process are trained together (vmapped)
+seed: ${seeds.0}               # used by the shared agent config; every run stores its own seed
+info: 'symmetric'              # critic input: symmetric | privileged | privileged_history | oracle
+history: 10                    # N, RSSI readings the actor gets (MDP: 10; Pilot 2: 4 and 1)
+
+env_name: ${env.env_name}
+
+defaults:
+- _self_
+- /agent: sac_simba
+- /app/env@env: e1_open
+
+##################################################################################
+# Networks and learner: core values. Everything else is in configs/agent/sac_simba.yaml
+##################################################################################
+actor_sparsity: 0.0
+actor_num_blocks: 1
+actor_hidden_dim: 128
+critic_sparsity: 0.0
+critic_num_blocks: 2
+critic_hidden_dim: 512
+gamma: 0.99                    # MDP
+n_step: 1
+updates_per_interaction_step: 2  # per transition, as in the core study
+actor_grad_cosine_every: 30
+
+num_train_envs: ${env.num_train_envs}  # rovers per seed
+num_env_steps: 500_000         # transitions per run (start; the run-length check confirms it)
+num_interaction_steps: ${num_env_steps}
+action_repeat: 1
+logging_per_interaction_step: 2_000      # transitions
+evaluation_per_interaction_step: 50_000  # transitions
+num_eval_episodes: 50          # held-out layouts x 1 episode
+
+buffer:
+  min_length: 5_000            # uniform random actions until then, as in the core study
+  max_length: ${num_env_steps} # nothing is ever overwritten
+  sample_batch_size: 256
+
+##################################################################################
+# Task (application_study_mdp.md)
+##################################################################################
+task:
+  dt: 0.1                      # s, control step
+  max_steps: 500
+  v_max: 0.4                   # m/s, forward only
+  w_max: 1.0                   # rad/s
+  goal_reward: 5.0
+  progress_reward: 1.0         # per m of geodesic distance
+  time_cost: 0.1               # per s
+  outage_cost: 0.3             # per s, start: agent's choice, needs the reward sweep
+  collision_cost: 5.0          # start: agent's choice, needs the reward sweep
+  outage_dbm: -80.0
+  success_radius: 0.5          # m, geodesic
+  rssi_noise_db: 2.0           # start: unmeasured
+  friction: [0.2, 0.8]         # one value per episode
+  scan_beams: 36
+  scan_range: 6.0              # m
+  scan_height: 0.2             # m above ground, start: the lidar mount is undecided
+  crop_cells: 16               # egocentric radio and obstacle crops for the critic
+  crop_cell_size: 0.25         # m, start: 4 m x 4 m window
+  outage_limits: [0.0, 1.0, 2.0, 5.0, 10.0]  # s, "connected success" at each limit
+  near_dead_zone: 0.5          # m, "near a dead zone" in the data metrics
+
+physics:
+  dt: 0.01                     # s, chosen in Phase 0 (docs/application_study.md)
+  solver_iterations: 100
+  impratio: 10.0               # elliptic cone; with 1 the wheels creep instead of sliding
+  max_contacts: 64             # per rover
+  max_constraints: 256         # per rover
+  mesh_triangle_pairs: 256     # per rover
+  contact_force_threshold: 1.0 # N, wall contact that counts as a collision
+
+robot:                         # LeoRover/leo_common-ros2 URDF, commit e4975e1
+  wheel_radius: 0.0625
+  wheel_separation: 0.33       # vendor firmware value
+  angular_multiplier: 1.91     # vendor firmware value for skid steer
+  effort_limit: 2.0            # Nm, URDF
+  drive_damping: 0.5           # Nm s/rad, start: velocity-loop gain
+  armature: 0.01               # kg m2, start: reflected gear-motor inertia
+  ground_friction: 0.01        # Newton uses max(ground, wheel), so the wheel value rules
+
+##################################################################################
+# Layouts and radio maps (built offline by scripts/app/build_assets.sh)
+##################################################################################
+layouts:
+  seed: 2026
+  train: 200
+  heldout: 50
+  arena: 10.0                  # m
+  cell: 0.1                    # m
+  tile_gap: 2.0                # m between arenas in the scene
+  base_stations: 4             # kept per layout
+  base_station_candidates: 8   # ray-traced; the radio step keeps the ones inside radio.dead_zone_range
+  goals: 8                     # fixed goals per layout (each needs a geodesic field)
+  starts: 32                   # fixed starts per goal
+  min_passage: 0.8             # m
+  min_path: 4.0                # m
+  min_path_ratio: 1.1
+  min_free_component: 0.6      # share of the drivable area that must be connected
+  base_station_margin: 0.3     # m from obstacles
+  max_tries: 200
+
+radio:
+  frequency: 2.4e9
+  max_depth: 5
+  samples_per_tx: 1_000_000    # 10x more changed no dead-zone share by more than 0.02
+  diffraction: true
+  tx_height: 1.0               # m, start
+  rx_height: 0.25              # m, start: antenna height on the rover
+  mean_window_cells: 5         # start: RSSI is the mean power over 0.5 m x 0.5 m (4 wavelengths)
+  ceiling_height: 3.0          # m, concrete, start: an indoor site
+  floor_thickness: 0.2         # m, concrete, floor and ceiling
+  face_thickness: 0.05         # m per obstacle face, start: walls and solids are hollow shells with two faces
+  dead_zone_target: 0.25       # TX power is set per environment type to reach this mean area share
+  dead_zone_range: [0.1, 0.4]
+  floor_dbm: -110.0            # readings never go below the receiver floor
+
+##################################################################################
+# Measurements
+##################################################################################
+diagnostics:
+  enabled: true
+  kl_reference_size: 256
+  saturation_threshold: 0.99
+
+probe:                         # plasticity probe; core values except checks
+  enabled: true
+  rounds: 5
+  steps: 2000
+  checks: 5                    # 20, 40, 60, 80, 100% (owner)
+  pool_size: 25_600
+  batch_size: 256
+  target_scale: 100_000.0
+  eval_chunk: 2_560
+trigger:
+  resamples: 10_000
+  confidence: 0.95
+  consecutive_checks: 2
+  null_threshold: 0.0
+  eligible_fraction: 0.95
+
+checks:                        # run at the same 5 points as the plasticity probe
+  train_layout_episodes: 50    # train vs held-out gap
+  heldout_steps: 320           # control steps x rovers of fresh policy data that never enter the replay
+  td_batch: 256
+  probe_pool: 8_192            # replay states for the linear knowledge probes
+  probe_test_every: 5          # every 5th layout is the probes' test set
+  probe_ridge: 1.0e-3          # relative to the mean feature variance
+
+checkpoint:
+  every: 100_000               # transitions between resumable states
+  snapshots: [0.5, 1.0]        # fractions of the run where weights and replay are kept
+  snapshot_replay: true
+
+swap: null                     # Pilot 3 only (configs/app/pilot3.yaml)

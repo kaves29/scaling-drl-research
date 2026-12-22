@@ -1,0 +1,10 @@
+env_type: 'isaac'
+env_name: 'app_e5_collapse'
+generator: 'collapse'
+params: {slabs: [7, 12], slab_length: [1.2, 3.0], slab_width: [0.2, 0.5], rubble: [18, 30], rubble_radius: [0.25, 0.7], height: 1.2, materials: [concrete, brick, metal]}
+
+num_train_envs: 16             # rovers per seed, the same for every condition (start)
+num_env_steps: ${num_env_steps}
+action_repeat: 1
+max_episode_steps: ${task.max_steps}
+episodic: true                 # goal and collision end an episode, so the critic is a clipped pair
