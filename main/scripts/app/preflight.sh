@@ -3,6 +3,7 @@
 #     bash scripts/app/preflight.sh
 # Exits non-zero, with the reason, if this node cannot run the application study. Takes about 2 minutes
 # after the first compile. It trains nothing that is kept and does not use W&B.
+#     bash scripts/app/preflight.sh --quick      only the glibc, driver and library checks (start of every job)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 MIN_DRIVER=595.58.03   # Isaac Lab 3.1.0
@@ -31,6 +32,8 @@ assert torch.cuda.is_available(), "torch.cuda is not available"
 print("[preflight] jax", jax.__version__, jax.devices(), "torch", torch.__version__, "CUDA", torch.version.cuda)
 PY
 
+if [ "${1:-}" != "--quick" ]; then
 "$PYTHON" scripts/app/benchmark.py --seeds 1 --critic D2W512 --steps 200 --synthetic \
   || fail "the simulator + learner smoke test did not finish"
+fi
 echo "[preflight] OK: glibc $glibc, driver $(echo $drivers)"

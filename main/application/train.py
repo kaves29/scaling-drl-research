@@ -41,7 +41,7 @@ def save_tree(path, tree):
 
 def load_tree(path, template):
     """Arrays saved by save_tree in the structure of template; shapes and types must match."""
-    leaves, structure = jax.tree_util.tree_flatten(template)
+    leaves, structure = jax.tree_util.tree_flatten(jax.tree.map(jnp.asarray, template))  # the step count is an int
     with np.load(path, allow_pickle=False) as data:
         saved = [data[f"arr_{i}"] for i in range(len(data.files))]
     if [(x.shape, x.dtype) for x in saved] != [(x.shape, x.dtype) for x in leaves]:
