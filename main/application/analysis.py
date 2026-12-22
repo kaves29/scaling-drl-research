@@ -193,7 +193,13 @@ def _axes(rows, cols, width=3.1, height=2.5, **kw):
 
 def _finish(fig, axes, path):
     handles = {label: h for ax in axes.flat for h, label in zip(*ax.get_legend_handles_labels())}
-    fig.legend(handles.values(), handles.keys(), loc="outside upper left", ncols=4, frameon=False)
+    fig.legend(
+        handles.values(),
+        handles.keys(),
+        loc="outside upper left",
+        ncols=max(1, int(fig.get_figwidth() / 1.7)),
+        frameon=False,
+    )
     fig.savefig(path, dpi=200)
     import matplotlib.pyplot as plt
 

@@ -1,5 +1,16 @@
 # Shared agent handoff
 
+## Application study: code ready for GPU preflight (22 December 2026)
+
+The application study (a simulated Leo Rover that keeps its radio link; which critic teaches a small actor best) is
+built in `application/`, `configs/app/`, `scripts/app/` and `tests/test_app_*.py`. It is separate from the core
+experiments (Exp1-Exp3) and does not change them. The run guide, with every command in order, the owner's open choices
+and the licences, is [application_study.md](application_study.md).
+
+Only CPU checks have run. Next step: `bash scripts/app/preflight.sh` on one node of each GPU type, then the benchmark.
+The preflight is a hard gate: if it fails, stop and report; do not change the pinned versions or the simulator.
+No GPU job, sweep, pilot or Experiment 1 run is approved by this entry.
+
 ## Conditional Exp1/Exp2 launch approval (13 October 2026)
 
 Owner-selected amendment (ab) is implemented on the isolated

@@ -1,5 +1,13 @@
 # Exp1/Exp2 scientific and validation status
 
+## Application study: not started (22 December 2026)
+
+This is separate from Exp1-Exp3 below, and none of their gates change. The code exists and passed CPU checks with toy
+networks; those runs carry no scientific meaning. There are no results. Before Experiment 1 of the application study
+(450 runs plus 150 oracle runs) these gates are open: GPU preflight, layouts and radio maps, speed and memory benchmark,
+reward sweep, run-length check, and the owner's approval of the start values and of the launch. Current status: **NO-GO**.
+See [application_study.md](application_study.md).
+
 ## Amendment (ab): independent launch gates (13 October 2026)
 
 The owner approved conditional separation: Exp1 may launch after its own
