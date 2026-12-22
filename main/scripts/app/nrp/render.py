@@ -1,6 +1,6 @@
 """job.yaml with its variables filled and, for GPU pods, the allowed GPU models.
 
-    python render.py assets|bench|exp1|pilot2|pilots34 --sha SHA --pvc NAME [--products NVIDIA-L40,...]
+    python render.py assets|bench|exp1|pilot2|pilots13 --sha SHA --pvc NAME [--products NVIDIA-L40,...]
 """
 
 import argparse
