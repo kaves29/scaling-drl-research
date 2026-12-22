@@ -5,7 +5,7 @@ calls `@register_experiment(...)` at import time). `run.py` only needs
 `from experiments.registry import get_experiment, list_experiments`.
 """
 
-import application  # noqa: F401  (side-effect: registers app_train, app_swap, app_ledger; imports nothing heavy)
+import application.entry  # noqa: F401  (side-effect: registers app_train, app_swap, app_ledger; imports nothing heavy)
 
 try:
     from experiments import angle_1, angle_2_a, angle_2_b, angle_2_c, exp1, exp2_arm  # noqa: F401  (side-effect: registers experiments)

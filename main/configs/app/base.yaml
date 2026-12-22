@@ -93,7 +93,7 @@ robot:                         # LeoRover/leo_common-ros2 URDF, commit e4975e1
   ground_friction: 0.01        # Newton uses max(ground, wheel), so the wheel value rules
 
 ##################################################################################
-# Layouts and radio maps (built offline by scripts/app/build_assets.sh)
+# Layouts and radio maps (built offline by scripts/app/build_assets.py)
 ##################################################################################
 layouts:
   seed: 2026

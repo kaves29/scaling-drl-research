@@ -45,8 +45,10 @@ def seed_config(cfg, seed):
 
 
 def run_name(cfg, seed):
-    """Core run name + information type + history length (+ source critic in Pilot 3)."""
+    """Core run name + information type + history length (+ development tag, + source critic in Pilot 3)."""
     name = f"{get_run_info(seed_config(cfg, seed))['name']}_{cfg.info}_N{cfg.history}"
+    if cfg.exp_name != "app":
+        name += f"_{cfg.exp_name}"
     return name if cfg.swap is None else f"{name}_from_{cfg.swap.source_critic}"
 
 

@@ -1,0 +1,15 @@
+# @package _global_
+# Application study, Pilot 1 (knowledge ledger): analysis of Experiment 1 seeds 1-3; nothing is trained and no
+# simulator starts. One command per environment.
+defaults:
+- /app/base
+- _self_
+
+project_name: 'echocritic_app_pilot1_ledger'
+run_role: 'official'
+seeds: [1, 2, 3]
+
+ledger:
+  critics: ['D2W512', 'D4W1536']
+  source_project: 'echocritic_app_official_exp1'
+  source_results_root: ${results_root}

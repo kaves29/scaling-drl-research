@@ -1,0 +1,11 @@
+# @package _global_
+# Application study, Pilot 2 (aliasing sweep): fewer RSSI readings for the actor. history is 4 or 1;
+# the level with 10 readings is Experiment 1, seeds 1-3. Everything else equals Experiment 1.
+defaults:
+- /app/base
+- _self_
+
+project_name: 'echocritic_app_pilot2_aliasing'
+run_role: 'official'
+seeds: [1, 2, 3]
+history: 4

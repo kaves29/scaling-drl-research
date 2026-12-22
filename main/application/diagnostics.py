@@ -190,10 +190,13 @@ class Diagnostics:
     # ------------------------------------------------------------ knowledge probes
 
     def _linear_probes(self, s, count, size):
+        """The knowledge probes on states of the run's own replay."""
+        index = jax.random.randint(self.key(s, PROBE, count), (int(self.cfg.checks.probe_pool),), 0, size)
+        return self.read_out(s, s.replay["state"][index], s.replay["action"][index])
+
+    def read_out(self, s, state, action):
         """R^2 on layouts the read-out was not fitted on; {network/layer/value: R^2}."""
         c = self.cfg.checks
-        index = jax.random.randint(self.key(s, PROBE, count), (int(c.probe_pool),), 0, size)
-        state, action = s.replay["state"][index], s.replay["action"][index]
         obs, truth = self.learner.normalized(s, state), self.features.truths(state, self.maps)
         test = state[:, self.features.slices["layout"]][:, 0].astype(jnp.int32) % int(c.probe_test_every) == 0
         layers = {}

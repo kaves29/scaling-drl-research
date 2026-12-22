@@ -425,7 +425,7 @@ packaging==26.4
     #   tensorboard
     #   transformers
     #   wandb
-pandas==3.1.2
+pandas==2.3.3
     # via
     #   -r requirements-app.in
     #   arch
@@ -490,6 +490,8 @@ python-dateutil==4.0.0
     #   matplotlib
     #   pandas
     #   pycollada
+pytz==2026.6
+    # via pandas
 pyvers==0.2.3
     # via tensordict
 pyyaml==6.0.5
@@ -629,7 +631,9 @@ typing-extensions==4.16.0
 typing-inspection==0.4.5
     # via pydantic
 tzdata==2026.6
-    # via python-dateutil
+    # via
+    #   pandas
+    #   python-dateutil
 urllib3==2.8.1
     # via
     #   botocore

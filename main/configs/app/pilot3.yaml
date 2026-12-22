@@ -1,0 +1,24 @@
+# @package _global_
+# Application study, Pilot 3 (critic swap): a symmetric Experiment 1 actor at 50% of its training gets a fresh
+# critic of each size and information type. The actor is frozen while the critic is fitted on the saved replay,
+# then both train together. 2 source actors x 6 branches x 5 environments x 3 seeds = 180 short runs.
+defaults:
+- /app/base
+- _self_
+
+project_name: 'echocritic_app_pilot3_critic_swap'
+run_role: 'official'
+seeds: [1, 2, 3]
+num_env_steps: 100_000                    # joint training after the fit (owner)
+evaluation_per_interaction_step: 10_000   # start: 10 evaluations, as in a full run
+
+checkpoint:
+  snapshots: [1.0]
+  snapshot_replay: false                  # the source run keeps the first 250k transitions
+
+swap:
+  source_critic: 'D2W512'                 # D2W512 | D4W1536: the critic that trained the source actor
+  source_project: 'echocritic_app_official_exp1'
+  source_results_root: ${results_root}
+  snapshot: 0.5                           # of the source run (owner)
+  fit_updates: 10_000                     # critic-only updates (owner)
