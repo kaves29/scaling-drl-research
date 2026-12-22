@@ -7,6 +7,7 @@ Isaac Lab's URDF importer needs a package that conflicts with this Isaac Lab ver
 """
 
 from collections.abc import Callable
+from pathlib import Path
 
 import isaaclab.sim as sim_utils
 import numpy as np
@@ -114,7 +115,8 @@ def scene_cfg(cfg, mesh, num_rovers):
         ground=AssetBaseCfg(
             prim_path="/World/ground",
             spawn=sim_utils.GroundPlaneCfg(
-                physics_material=sim_utils.RigidBodyMaterialCfg(static_friction=ground, dynamic_friction=ground)
+                usd_path=str(Path(__file__).with_name("ground.usda")),  # the default one is a download at every start
+                physics_material=sim_utils.RigidBodyMaterialCfg(static_friction=ground, dynamic_friction=ground),
             ),
         ),
         walls=AssetBaseCfg(
