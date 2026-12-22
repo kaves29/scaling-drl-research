@@ -5,6 +5,6 @@ params: {shelf_depth: [0.6, 0.9], aisle: [1.1, 1.6], segment: [1.5, 3.0], cross_
 
 num_train_envs: 16             # rovers per seed, the same for every condition (start)
 num_env_steps: ${num_env_steps}
-action_repeat: 1
+action_repeat: 2
 max_episode_steps: ${task.max_steps}
 episodic: true                 # goal and collision end an episode, so the critic is a clipped pair

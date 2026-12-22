@@ -5,6 +5,6 @@ params: {cells: 5, wall: 0.2, extra_openings: 0.12, height: 2.5, materials: [con
 
 num_train_envs: 16             # rovers per seed, the same for every condition (start)
 num_env_steps: ${num_env_steps}
-action_repeat: 1
+action_repeat: 2
 max_episode_steps: ${task.max_steps}
 episodic: true                 # goal and collision end an episode, so the critic is a clipped pair
