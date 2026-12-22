@@ -6,6 +6,7 @@ One process trains several seeds of one condition together. Entry point: run.py 
 import contextlib
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import jax
 import jax.numpy as jnp
@@ -23,6 +24,7 @@ from application.logging import DONE, RunLog, run_dir, run_name
 from experiments.exp12.precision import configure_compilation_cache, set_matmul_precision
 from experiments.exp12.probe import check_steps
 from experiments.exp12.state import commit_state_dir, latest_state_dir, load_meta, new_state_dir, save_meta
+from utils.run_metadata import RUN_METADATA_FILENAME, load_run_metadata
 
 EVAL_STREAM = 0x4556414C  # "EVAL"
 STAND = (-1.0, 0.0)  # the action of a rover that waits: no speed, no turn
@@ -39,6 +41,22 @@ def prepare_jax():
 
 def save_tree(path, tree):
     np.savez(path, *[np.asarray(x) for x in jax.tree_util.tree_leaves(tree)])
+
+
+class Disk:
+    """Writes big files one after the other in the background, so training goes on meanwhile."""
+
+    def __init__(self):
+        self.pool, self.pending = ThreadPoolExecutor(1), []
+
+    def submit(self, write, *args, **arrays):
+        self.pending.append(self.pool.submit(write, *args, **arrays))
+
+    def wait(self):
+        """Also raises what went wrong. Called before new arrays are copied, so host memory holds one save at a time."""
+        pending, self.pending = self.pending, []
+        for job in pending:
+            job.result()
 
 
 def load_tree(path, template):
@@ -86,6 +104,31 @@ def eval_episodes(cfg, assets, split, n):
     return out
 
 
+def save_rows(path, rows):
+    """Written under another name first: a process with another seed may be looking for it."""
+    np.savez(path.with_suffix(".tmp.npz"), **rows)
+    os.replace(path.with_suffix(".tmp.npz"), path)
+
+
+def other_seed_rows(cfg, seed, assets, k):
+    """(rows, seed) that the nearest earlier seed of the same condition saved at check k; (None, -1) if there is none.
+    For a process with one seed; with several seeds the next one in the process is used."""
+    first = seed - (seed - 1) % 10  # 1-10 official, 101-110, 111-120, ... development
+    for step in range(1, 10):
+        other = first + (seed - first - step) % 10
+        path = run_dir(cfg, other)
+        rows, stored = path / "checks" / f"rows_{k:02d}.npz", load_run_metadata(path / RUN_METADATA_FILENAME)
+        if rows.exists() and stored:
+            same = (
+                stored["protocol_hash"]
+                == load_run_metadata(run_dir(cfg, seed) / RUN_METADATA_FILENAME)["protocol_hash"]
+            )
+            if same and stored["launches"][0]["asset_sha256"] == assets["sha256"]:
+                with np.load(rows) as data:
+                    return dict(data), other
+    return None, -1
+
+
 def goal_rssi(assets):
     """True RSSI at every goal; [layout, goal, base]."""
     cells = np.floor(assets["goals"] / assets["config"]["cell"] + 1e-4).astype(int)
@@ -111,7 +154,7 @@ class AppTrainer:
         self.count = self.base = self.updates = 0  # transitions of this run, inherited transitions, updates; per seed
         self.capacity = int(cfg.buffer.max_length)
         self.splitter = EpisodeSplitter(self.seeds * self.rovers)
-        self.records, self.infos = [], []
+        self.records, self.infos, self.disk = [], [], Disk()
         self.s = self.fresh = self.logs = None
         self._schedule()
 
@@ -192,10 +235,12 @@ class AppTrainer:
         self._set_next(*nxt)
 
     def save_state(self, root):
+        self.disk.wait()
         path = new_state_dir(root, self.count)
         n = min(self.base + self.count, self.capacity)
-        save_tree(path / "learner.npz", self.s.replace(replay={}))
-        np.savez(path / "replay.npz", **{k: np.asarray(v[:, :n]) for k, v in self.s.replay.items()})
+        self.disk.submit(save_tree, path / "learner.npz", jax.device_get(self.s.replace(replay={})))
+        replay = {k: np.asarray(v[:, :n]) for k, v in self.s.replay.items()}
+        self.disk.submit(np.savez, path / "replay.npz", **replay)
         np.savez(
             path / "simulator.npz",
             **{k: v.cpu().numpy() for k, v in self.env.snapshot().items()},
@@ -209,7 +254,7 @@ class AppTrainer:
                 "wandb_ids": [log.wandb_id for log in self.logs],
             },
         )
-        commit_state_dir(root, path)
+        self.disk.submit(commit_state_dir, root, path)
 
     def restore_state(self, path):
         """Continues a saved run. The learner continues exactly; GPU physics may differ in the last digits."""
@@ -234,12 +279,13 @@ class AppTrainer:
     def snapshot(self):
         """Per seed: weights, optimiser states and normaliser now; the replay (which contains every earlier
         one, because nothing is overwritten) with the last snapshot."""
-        n = self.base + self.count
+        self.disk.wait()
+        n, networks = self.base + self.count, jax.device_get(self.s.replace(replay={}))
         for i, log in enumerate(self.logs):
-            one = take(self.s, i)
-            save_tree(log.dir / "snapshots" / f"step_{self.count:09d}.npz", one.replace(replay={}))
+            self.disk.submit(save_tree, log.dir / "snapshots" / f"step_{self.count:09d}.npz", take(networks, i))
             if self.count == max(self.snapshots) and self.cfg.checkpoint.snapshot_replay:
-                np.savez(log.dir / "snapshots" / "replay.npz", **{k: np.asarray(v[:n]) for k, v in one.replay.items()})
+                replay = {k: np.asarray(v[i, :n]) for k, v in self.s.replay.items()}
+                self.disk.submit(np.savez, log.dir / "snapshots" / "replay.npz", **replay)
 
     # ------------------------------------------------------------ training
 
@@ -385,7 +431,15 @@ class AppTrainer:
             self.s.data_key
         )
         _, heldout = self.rollout(draws.reshape(self.env.num, 32, 6), 1.0, EVAL_STREAM + 1 + k, steps=steps, keep=True)
-        metrics, arrays = d.heldout(self.s, heldout, self.count, size)
+        rows, seeds = d.validation_rows(self.s, self.count, size), [int(x) for x in self.cfg.seeds]
+        for i, log in enumerate(self.logs):
+            save_rows(log.dir / "checks" / f"rows_{k:02d}.npz", {name: v[i] for name, v in rows.items()})
+        if self.seeds > 1:
+            others, peers = jax.tree.map(lambda x: np.roll(x, -1, 0), rows), seeds[1:] + seeds[:1]
+        else:
+            others, peer = other_seed_rows(self.cfg, seeds[0], self.assets, k)
+            others, peers = others and jax.tree.map(lambda x: x[None], others), [peer]
+        metrics, arrays = d.heldout(self.s, heldout, others, self.count, size)
         shared = jax.device_get(
             {
                 **{f"probe_r2/{name}": v for name, v in d._probes(self.s, self.count, size).items()},
@@ -400,9 +454,7 @@ class AppTrainer:
         heldout, media = jax.device_get(heldout), []
         for i, log in enumerate(self.logs):
             log.add({name: v[i] for name, v in shared.items()})
-            log.add(
-                {**metrics[i], **probe[i], "supplementary/validation_seed": int(self.cfg.seeds[(i + 1) % self.seeds])}
-            )
+            log.add({**metrics[i], **probe[i], "supplementary/validation_seed": peers[i]})
             for name in ("return", "success"):
                 log.add({f"generalisation/{name}_gap": train[i][name].mean() - log.row[f"eval/avg_{name}"]})
             log.save(
@@ -452,6 +504,7 @@ def session(cfg):
 def finish(trainer, state_root):
     import shutil
 
+    trainer.disk.wait()  # DONE is written last
     for log in trainer.logs:
         log.finish(trainer.count)
     shutil.rmtree(state_root, ignore_errors=True)  # the last snapshot and the replay are in the run directories

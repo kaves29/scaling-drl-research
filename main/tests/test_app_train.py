@@ -141,6 +141,12 @@ def test_train_crash_resume_and_outputs(tmp_path, monkeypatch):
     train.run(args)  # complete: returns without training
     assert len(rows(cfg, 101)) == 11
 
+    # One seed in its own process: the validation set V comes from the files of seed 102.
+    alone = arguments(tmp_path, "info=privileged_history", "history=4", "seeds=[103]")
+    train.run(alone)
+    last = rows(cfg, 103)[-1]
+    assert last["supplementary/validation_seed"] == 102 and np.isfinite(last["supplementary/gap1"])
+
 
 def test_official_seed_rules():
     with pytest.raises(ValueError):

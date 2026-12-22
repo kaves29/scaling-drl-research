@@ -95,15 +95,22 @@ def test_td_and_mc_match_the_official_exp2_formulas():
 def test_heldout_metrics():
     cfg, features, learner, diag, s = setup()
     h = jax.tree.map(lambda x: x.reshape(2, 5, 4, *x.shape[1:]), transition(40, 7))
-    metrics, arrays = diag.heldout(s, h, 16, CAPACITY)
+    own = diag.validation_rows(s, 16, CAPACITY)
+    other = jax.tree.map(lambda x: x[::-1], own)
+    metrics, arrays = diag.heldout(s, h, other, 16, CAPACITY)
     assert len(metrics) == 2 and arrays["mc_return"].shape == (2, 5, 4)
     assert all(np.isfinite(v) for v in metrics[0].values())
     assert np.isclose(
         metrics[0]["supplementary/gap1"] * metrics[0]["supplementary/gap2"], metrics[0]["supplementary/gap_total"]
     )
-    cfg, features, learner, diag, s = setup(seeds=(101,))
-    alone, _ = diag.heldout(s, jax.tree.map(lambda x: x[:1], h), 16, CAPACITY)
-    assert np.isnan(alone[0]["supplementary/td_V"]) and np.isfinite(alone[0]["supplementary/td_H"])
+    # The same seed alone in its process, with the rows that the other seed's process saved: the same numbers.
+    diag = setup(seeds=(101,))[3]
+    first = lambda tree: jax.tree.map(lambda x: x[:1], tree)
+    alone, _ = diag.heldout(first(s), first(h), first(other), 16, CAPACITY)
+    for key in ("supplementary/td_V", "supplementary/td_D", "supplementary/td_H"):
+        assert np.isclose(alone[0][key], metrics[0][key], rtol=1e-5), key
+    nobody, _ = diag.heldout(first(s), first(h), None, 16, CAPACITY)
+    assert np.isnan(nobody[0]["supplementary/td_V"]) and np.isfinite(nobody[0]["supplementary/td_H"])
 
 
 def test_plasticity_equals_core_probe():

@@ -140,14 +140,18 @@ class Diagnostics:
         bootstrap = min_q(s.target_critic, batch["next_observation"], action) - s.temperature() * dist.log_prob(action)
         return min_q(s.critic, batch["observation"], batch["action"]), bootstrap
 
-    def heldout(self, s, heldout, count, size):
+    def validation_rows(self, s, count, size):
+        """The rows of each seed's replay that serve as V for another seed; [K, td_batch, ...]."""
+        index = jax.random.randint(jax.random.fold_in(jax.random.PRNGKey(TD), count), (self.batch,), 0, size)
+        return jax.device_get(jax.tree.map(lambda x: x[:, index], s.replay))
+
+    def heldout(self, s, heldout, others, count, size):
         """heldout: transitions [K, T, R, ...] of the current policy on training layouts, never stored in a replay.
-        Returns (metrics per seed, raw arrays)."""
+        others: validation_rows of another seed for each seed, or None. Returns (metrics per seed, raw arrays)."""
         seeds, steps, rovers = heldout["reward"].shape
         flat = jax.tree.map(lambda x: x.reshape(seeds, steps * rovers, *x.shape[3:]), heldout)
-        index = jax.random.randint(jax.random.fold_in(jax.random.PRNGKey(TD), count), (self.batch,), 0, size)
-        other = jax.tree.map(lambda x: jnp.roll(x[:, index], -1, 0), s.replay)  # the next seed's replay
-        td = jax.device_get(self._td(s, other, flat, count, size))
+        rows = others or jax.tree.map(lambda x: x[:, : self.batch], s.replay)  # placeholder: V is NaN then
+        td = jax.device_get(self._td(s, rows, flat, count, size))
         q, bootstrap = (np.asarray(x).reshape(seeds, steps, rovers) for x in self._values(s, flat, count))
         host = {k: np.asarray(heldout[k]) for k in ("reward", "terminated", "truncated")}
         metrics, arrays = [], {"q": q, "bootstrap": bootstrap, "mc_return": np.empty_like(q)}
@@ -157,7 +161,7 @@ class Diagnostics:
             arrays["mc_return"][i] = g
             error = q[i] - g
             only_reward = discounted(r, (end + cut) > 0, self.gamma)
-            v = float(td["V"][i]) if seeds > 1 else float("nan")  # needs a second seed in the process
+            v = float(td["V"][i]) if others else float("nan")
             d, h = float(td["D"][i]), float(td["H"][i])
             constant = np.var(g) == 0
             metrics.append(
