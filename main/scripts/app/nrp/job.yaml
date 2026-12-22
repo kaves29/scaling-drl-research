@@ -1,0 +1,51 @@
+# Template of every application-study pod; render.py fills it.
+# NOT applied by anyone yet. The owner approves every submission.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${NAME}
+  namespace: ${NAMESPACE}
+spec:
+  completionMode: Indexed
+  completions: ${PODS}
+  parallelism: ${PODS}
+  backoffLimitPerIndex: 3
+  template:
+    spec:
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 180
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - {key: kubernetes.io/arch, operator: In, values: [amd64]}
+      containers:
+      - name: app-study
+        image: docker.io/nvidia/cuda:12.6.3-cudnn-runtime-ubuntu24.04@sha256:8aef630a54bc5c5146ae5ce68e6af5caa3df0fb690bb91544175c91f307e4356
+        command: ["/bin/bash", "-c"]
+        args:
+        - |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates git python3.12 python3.12-venv util-linux libllvm18 libegl1 libgl1 libglfw3 libx11-6 libxext6 >/dev/null
+          git clone -q https://github.com/kaves29/scaling-drl-research /opt/repo
+          git -C /opt/repo checkout -q --detach ${SHA}
+          cd /opt/repo/main
+          exec bash scripts/app/nrp/${SCRIPT}
+        env:
+        - {name: STUDIES, value: "${STUDIES}"}
+        - {name: PYTHONUNBUFFERED, value: "1"}
+        - {name: OMP_NUM_THREADS, value: "2"}
+        - {name: WANDB_ENTITY, value: "${WANDB_ENTITY}"}
+        - name: WANDB_API_KEY
+          valueFrom: {secretKeyRef: {name: echocritic-wandb, key: WANDB_API_KEY}}
+        resources:
+          limits: {nvidia.com/gpu: ${GPUS}, cpu: "${CPU}", memory: ${MEM}, ephemeral-storage: 40Gi}
+          requests: {nvidia.com/gpu: ${GPUS}, cpu: "${CPU}", memory: ${MEM}, ephemeral-storage: 40Gi}
+        volumeMounts:
+        - {name: data, mountPath: /data}
+      volumes:
+      - name: data
+        persistentVolumeClaim: {claimName: ${PVC}}

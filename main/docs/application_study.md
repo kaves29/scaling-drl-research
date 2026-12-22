@@ -116,8 +116,11 @@ done
 
 `build` stops if the study does not have exactly its number of runs. Then submit.
 
-- **NRP:** `scripts/app/nrp_job.yaml` (fill in the `<...>` fields first). 10 pods with 1 GPU each; each pod starts `WORKERS`
-  processes. All of them take the next free run from the same two job files until none is left.
+- **NRP:** `scripts/app/nrp/render.py` writes the jobs, in this order: `assets` (CPU), `bench` (1 GPU: preflight, seeds per
+  process, processes per GPU), then `exp1` (10 pods x 1 GPU, Experiment 1 and the oracle), `pilot2`, and `pilots13` after
+  Experiment 1 seeds 1-3 are done. Every pod clones the given commit, installs the environment and runs one shared queue
+  on the volume. Each pod needs `--products` with as much GPU memory as the benchmark GPU or more. Give the volume 2.5 TB
+  (all studies need about 2.2 TB). `render.py` needs `--sha --pvc --entity`, and W&B reads the secret `echocritic-wandb`.
 - **Delta:** `scripts/app/delta_job.sbatch`. The same queue, but every array task gets its own part of the list.
 
 What the queue does, in `<results>/<project>/_claims/`: a `.lock` file per run (no two processes can train one run), a `.log`
