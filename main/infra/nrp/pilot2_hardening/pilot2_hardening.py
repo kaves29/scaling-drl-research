@@ -125,11 +125,20 @@ def restart_init(init):
     return wrapped
 
 
+def resume_active_run(verify):
+    """Check the run that wandb.init opened: the pinned caller passes the id from before restart_init."""
+    def wrapped(client, path, *a, **kw):
+        return verify(client, f"{path.rsplit('/', 1)[0]}/{client.run.id}", *a, **kw)
+    return wrapped
+
+
 def install():
     import wandb
     wandb.init = restart_init(wandb.init)
     import infra.nrp.exp3_pilot2_pool as pool
     import experiments.exp12.state as state
     import experiments.exp12.trainer as trainer
+    import experiments.exp12.exp3_pilot2_wandb as publish
+    publish._verified_resume_offset = resume_active_run(publish._verified_resume_offset)
     pool.try_claim = lease_claim
     state.commit_state_dir = trainer.commit_state_dir = safe_commit

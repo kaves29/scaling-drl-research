@@ -36,4 +36,8 @@ w(project="Experiment-3-Pilot-2A", id="a" * 24, name="dog-run-s1-D2W512-cp01-x")
 assert first["id"] != "a" * 24 and first["name"].endswith("-restart1") and len(first["id"]) == 24
 w(project="Experiment-3-Pilot-2A", id="a" * 24, name="dog-run-s2-D2W512-cp01-x"); assert seen["id"] == "a" * 24
 w(project="Experiment-3-Pilot-2A", id="a" * 24, name="dog-run-s1-D2W512-cp01-x"); assert seen == first
+# 5. a resumed run is verified under the id wandb.init really used
+from types import SimpleNamespace
+v = H.resume_active_run(lambda client, path, rows, fp: (path, rows, fp))
+assert v(SimpleNamespace(run=SimpleNamespace(id="new")), "e/p/old", [1], "f") == ("e/p/new", [1], "f")
 print("OK")
