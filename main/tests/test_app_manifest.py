@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+from types import SimpleNamespace
 import multiprocessing
 import subprocess
 import sys
@@ -137,3 +138,15 @@ def test_a_claim_ends_with_the_processes_that_hold_it(tmp_path):
     child.kill()
     child.wait()
     assert manifest.claim(job) is not None
+
+
+def test_critic_workers_run_one_size_at_a_time(tmp_path, monkeypatch):
+    jobs = tmp_path / "jobs.jsonl"
+    jobs.write_text("".join(json.dumps({"critic": c, "n": i}) + "\n" for i, c in enumerate(["L", "S", None, "S"])))
+    seen = []
+    monkeypatch.setattr(manifest, "work", lambda group, failures: seen.append([j["n"] for j in group]))
+    args = SimpleNamespace(jobs=[jobs], shard="0/1", workers=1, critic_workers=["S=3", "L=2"])
+    with pytest.raises(SystemExit) as stop:
+        manifest.run(args)
+    assert stop.value.code == 0
+    assert seen == [[1, 3]] * 3 + [[0]] * 2 + [[2]]

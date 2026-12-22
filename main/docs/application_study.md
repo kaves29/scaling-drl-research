@@ -81,14 +81,13 @@ for critic in D2W512 D4W1024 D4W1536; do for k in 1 2 5 10; do
 done; done | tee /abs/benchmark.jsonl
 ```
 
-Take the `k` with the lowest `gpu_hours_per_run` that fits in memory, and write it into `seeds_per_process` in
-`configs/app/studies.yaml`. **Check the budget here:** the 900 runs cost about 756 full runs. At 4,000 GPU hours one full run
-may cost at most 5.3 hours.
+**Packing (owner):** one seed per process, and 7 (D2W512), 5 (D4W1024) or 3 (D4W1536) processes per GPU
+(`scripts/app/nrp/packing.sh`). `manifest.py run --critic-workers ...` runs one critic size at a time. The NRP benchmark job
+starts exactly this many processes together and fails if one runs out of memory. A run then costs `gpu_hours_per_run / W`.
+**Check the budget here:** the 900 runs cost about 756 full runs. At 4,000 GPU hours one full run may cost at most 5.3 hours.
 
-Then find the number of processes per GPU: start the best line `W` times at the same moment and divide its
-`gpu_hours_per_run` by `W`. More seeds in one process are usually better than more processes, because they share one simulator.
-`--overrides evaluation_rovers=16` switches the parallel evaluations off; use it if it gives fewer `gpu_hours_per_run`.
-Choose one value for all runs.
+With one seed per process, the held-out validation TD error of a run is missing (NaN) at a check if no other seed of the
+same condition has reached that check. This mostly affects the first runs of each condition.
 
 **5. Reward sweep** (development seeds). It compares outage cost 0.1 / 0.3 / 1.0 and collision cost 2 / 5 / 10.
 
@@ -116,8 +115,8 @@ done
 
 `build` stops if the study does not have exactly its number of runs. Then submit.
 
-- **NRP:** `scripts/app/nrp/render.py` writes the jobs, in this order: `assets` (CPU), `bench` (1 GPU: preflight, seeds per
-  process, processes per GPU), then `exp1` (10 pods x 1 GPU, Experiment 1 and the oracle), `pilot2`, and `pilots13` after
+- **NRP:** `scripts/app/nrp/render.py` writes the jobs, in this order: `assets` (CPU), `bench` (1 GPU: preflight, then the
+  planned processes per GPU), then `exp1` (10 pods x 1 GPU, Experiment 1 and the oracle), `pilot2`, and `pilots13` after
   Experiment 1 seeds 1-3 are done. Every pod clones the given commit, installs the environment and runs one shared queue
   on the volume. Each pod needs `--products` with as much GPU memory as the benchmark GPU or more. Give the volume 2.5 TB
   (all studies need about 2.2 TB). `render.py` needs `--sha --pvc --entity`, and W&B reads the secret `echocritic-wandb`.

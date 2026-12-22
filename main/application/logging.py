@@ -121,7 +121,7 @@ class RunLog:
         self.row.update({k: v if isinstance(v, (int, str)) else float(v) for k, v in metrics.items()})
 
     def flush(self, step, media=None):
-        row = {"transitions": int(step), **self.row}
+        row = {"transitions": int(step), "env_step": int(step) * int(self.cfg.action_repeat), **self.row}  # env_step: core's unit
         with open(self.path, "a") as f:
             f.write(json.dumps(row) + "\n")
         self.run.log({**row, **(media or {})}, step=int(step))

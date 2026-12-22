@@ -1,7 +1,7 @@
 """Lists, runs and checks the jobs of a study (configs/app/studies.yaml).
 
     python scripts/app/manifest.py build  --study exp1 --out /abs/jobs/exp1.jsonl [--seeds-per-process D2W512=5 ...]
-    python scripts/app/manifest.py run    --jobs /abs/jobs/exp1.jsonl /abs/jobs/oracle.jsonl [--workers 4]
+    python scripts/app/manifest.py run    --jobs /abs/jobs/exp1.jsonl /abs/jobs/oracle.jsonl [--critic-workers D2W512=7 D4W1024=5 D4W1536=3]
     python scripts/app/manifest.py status --jobs /abs/jobs/exp1.jsonl
 
 One line = one process = one condition with a few seeds. `run` starts --workers processes that share the GPU and take
@@ -55,6 +55,7 @@ def study_jobs(plan, name, seeds_per_process, extra=()):
             jobs.append(
                 {
                     "study": name,
+                    "critic": critic,
                     "experiment": study.get("experiment", "app_train"),
                     "config": study["config"],
                     "seeds": seeds,
@@ -182,12 +183,18 @@ def run(args):
     if not 0 <= index < count or args.workers < 1:
         raise SystemExit("use --shard 0/n ... n-1/n and at least 1 worker")
     jobs = read_jobs(args.jobs)[index::count]
-    failures = [0] * len(jobs)
-    with ThreadPoolExecutor(args.workers) as pool:
-        for worker in [pool.submit(work, jobs, failures) for _ in range(args.workers)]:
-            worker.result()
+    per_critic = {k: int(v) for k, v in (x.split("=") for x in args.critic_workers)}
+    lost = 0
+    # One critic size at a time, so that the number of processes on the GPU fits that size. Smallest first.
+    for critic in [*per_critic, None]:
+        group = [j for j in jobs if (j.get("critic") if j.get("critic") in per_critic else None) == critic]
+        workers = per_critic.get(critic, args.workers)
+        failures = [0] * len(group)
+        with ThreadPoolExecutor(workers) as pool:
+            for worker in [pool.submit(work, group, failures) for _ in range(workers)]:
+                worker.result()
+        lost += sum(n >= MAX_FAILURES for n in failures)
     print("[manifest] no free jobs left", flush=True)
-    lost = sum(n >= MAX_FAILURES for n in failures)
     raise SystemExit(f"[manifest] {lost} jobs failed {MAX_FAILURES} times here; see _claims/" if lost else 0)
 
 
@@ -210,6 +217,7 @@ if __name__ == "__main__":
     r = commands.add_parser("run")
     r.add_argument("--jobs", required=True, nargs="+")
     r.add_argument("--workers", type=int, default=1, help="jobs at the same time on this GPU")
+    r.add_argument("--critic-workers", nargs="*", default=[], metavar="CRITIC=W", help="replaces --workers per critic")
     r.add_argument("--shard", default="0/1", metavar="INDEX/COUNT")
     s = commands.add_parser("status")
     s.add_argument("--jobs", required=True, nargs="+")
