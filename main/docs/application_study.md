@@ -197,6 +197,8 @@ state out of the snapshots (half the snapshot size).
 
 The reward costs, the sensor noise and these start values were not fixed by the plan:
 
+- **Decisions.** One decision every 0.2 s (action repeat 2 of a 0.1 s control step, as in the core study). An episode is
+  500 decisions (100 s), gamma 0.99, and a run of 500k decisions is 1M control steps.
 - **Simulation.** Physics step 0.01 s. Wheel friction acts through an elliptic friction cone with `impratio` 10; with the
   default the rover could hardly turn. A step of 0.02 s was up to 17% off in turning, 0.01 s within 8% of 0.0025 s.
 - **Rover.** Built from the URDF's numbers (about 5.5 kg; the vendor states about 7 kg), with boxes for the body. The URDF

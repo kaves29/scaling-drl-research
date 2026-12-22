@@ -204,9 +204,9 @@ def test_episode_table():
     t = episodes.join(tables)
     assert t["length"].tolist() == [10, 6, 16]
     assert t["success"].tolist() == [1, 0, 0] and t["timeout"].tolist() == [0, 0, 1]
-    np.testing.assert_allclose(t["outage_time"], [0.3, 0.4, 0])
+    np.testing.assert_allclose(t["outage_time"], [0.6, 0.8, 0])
     assert t["outage_entries"].tolist() == [2, 2, 0] and t["outage_recoveries"].tolist() == [2, 1, 0]
-    np.testing.assert_allclose(t["longest_silence"], [0.2, 0.3, 0])
+    np.testing.assert_allclose(t["longest_silence"], [0.4, 0.6, 0])
     np.testing.assert_allclose(t["path_length"], [0.9, 0.5, 1.5], atol=1e-6)
     np.testing.assert_allclose(t["path_efficiency"], [1.0 / 0.9, np.nan, np.nan], atol=1e-6)
     assert t["goal_in_dead_zone"].tolist() == [False, True, True]

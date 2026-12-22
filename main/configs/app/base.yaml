@@ -54,8 +54,8 @@ buffer:
 # Task (application_study_mdp.md)
 ##################################################################################
 task:
-  dt: 0.1                      # s, control step
-  max_steps: 500
+  dt: 0.2                      # s per decision: action repeat 2 of the 0.1 s control step, as in the core study
+  max_steps: 500               # decisions (100 s, 1000 control steps of 0.1 s), so gamma 0.99 as in the core study
   v_max: 0.4                   # m/s, forward only
   w_max: 1.0                   # rad/s
   goal_reward: 5.0

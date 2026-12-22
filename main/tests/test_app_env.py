@@ -104,10 +104,10 @@ def test_driving_reward_terms_and_friction(world):
     moved = np.hypot(rec[-1, :, COL["x"]] - rec[0, :, COL["x"]], rec[-1, :, COL["y"]] - rec[0, :, COL["y"]])
     assert moved.max() < 0.15
     assert rec[:, :, COL["tilt"]].max() < 0.05
-    assert np.allclose(rec[:, :, COL["r_time"]], -0.01)
+    assert np.allclose(rec[:, :, COL["r_time"]], -0.02)
     assert np.allclose(rec[:, :, COL["r_progress"]].sum(0), d0 - rec[-1, :, COL["distance"]], atol=1e-5)
     out = rec[:, :, COL["rssi"]] < -80
-    assert np.allclose(rec[:, :, COL["r_outage"]], -0.03 * out)
+    assert np.allclose(rec[:, :, COL["r_outage"]], -0.06 * out)
     env.reset(eps, torch.zeros(W))
     rec = drive(env, 0.4, 0.0, 10, eps)
     free = rec[-1, :, COL["collision"]] == 0
