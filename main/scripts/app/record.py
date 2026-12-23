@@ -10,6 +10,7 @@ The green dot is the goal, the red dot the base station. Runs on a GPU if there 
 """
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+os.environ["MPLBACKEND"] = "Agg"  # a Kaggle notebook names a backend that this environment does not have
 
 import numpy as np  # noqa: E402
 
