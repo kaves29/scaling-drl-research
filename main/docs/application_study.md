@@ -85,6 +85,8 @@ done; done | tee /abs/benchmark.jsonl
 (`scripts/app/nrp/packing.sh`). `manifest.py run --critic-workers ...` runs one critic size at a time. The NRP benchmark job
 starts exactly this many processes together and fails if one runs out of memory. A run then costs `gpu_hours_per_run / W`.
 **Check the budget here:** the 900 runs cost about 756 full runs. At 4,000 GPU hours one full run may cost at most 5.3 hours.
+A run that runs out of GPU memory stops its worker (never the pod's last one) and is taken again later, so a smaller
+GPU ends up with as many processes as fit. The 7/5/3 numbers are not benchmarked.
 
 With one seed per process, the held-out validation TD error of a run is missing (NaN) at a check if no other seed of the
 same condition has reached that check. This mostly affects the first runs of each condition.

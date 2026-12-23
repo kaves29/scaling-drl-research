@@ -6,6 +6,8 @@ from types import SimpleNamespace
 import multiprocessing
 import subprocess
 import sys
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -144,9 +146,36 @@ def test_critic_workers_run_one_size_at_a_time(tmp_path, monkeypatch):
     jobs = tmp_path / "jobs.jsonl"
     jobs.write_text("".join(json.dumps({"critic": c, "n": i}) + "\n" for i, c in enumerate(["L", "S", None, "S"])))
     seen = []
-    monkeypatch.setattr(manifest, "work", lambda group, failures: seen.append([j["n"] for j in group]))
+    monkeypatch.setattr(manifest, "work", lambda group, failures, alive: seen.append([j["n"] for j in group]))
     args = SimpleNamespace(jobs=[jobs], shard="0/1", workers=1, critic_workers=["S=3", "L=2"])
     with pytest.raises(SystemExit) as stop:
         manifest.run(args)
     assert stop.value.code == 0
     assert seen == [[1, 3]] * 3 + [[0]] * 2 + [[2]]
+
+
+def test_out_of_memory_drops_workers_down_to_one(tmp_path):
+    jobs = [{"seeds": [i], "runs": [str(tmp_path / "project" / f"run{i}")]} for i in range(4)]
+    together, alive = [], ([3], threading.Lock())
+    running = threading.Semaphore(1)  # a GPU that holds one process
+
+    def start(job, locks):
+        first = Path(job["runs"][0])
+        fits = running.acquire(blocking=False)
+        time.sleep(0.2)
+        if not fits:
+            with (first.parent / "_claims" / f"{first.name}.log").open("a") as log:
+                log.write("jaxlib.XlaRuntimeError: RESOURCE_EXHAUSTED: Out of memory\n")
+            return 1
+        together.append(alive[0][0])
+        first.mkdir(parents=True, exist_ok=True)
+        (first / "DONE").touch()
+        running.release()
+        return 0
+
+    failures = [0] * len(jobs)
+    with ThreadPoolExecutor(3) as pool:
+        for worker in [pool.submit(manifest.work, jobs, failures, start, alive) for _ in range(3)]:
+            worker.result()
+    assert all(manifest.complete(job) for job in jobs)
+    assert failures == [0] * 4 and alive[0][0] == 1 and together[-1] == 1

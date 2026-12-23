@@ -7,7 +7,8 @@
 One line = one process = one condition with a few seeds. `run` starts --workers processes that share the GPU and take
 the next free job of the whole list until none is left. Any number of pods may work on the same files at the same time:
 every run is claimed with a file lock in <results>/<project>/_claims (also its log and its failures). Finished jobs are
-skipped, interrupted ones resume. The filesystem must support flock between nodes (CephFS does); where it does not, give
+skipped, interrupted ones resume. A job that runs out of memory stops its worker (never the last one), so a GPU that is
+too small for --workers processes ends up with as many as fit. The filesystem must support flock between nodes (CephFS does); where it does not, give
 every pod its own part of the list with --shard i/n.
 The queue follows the claim queue of the core study (branch exp2-official, experiments/exp12/official_exp2_queue.py).
 """
@@ -19,6 +20,7 @@ import json
 import socket
 import subprocess
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -144,7 +146,27 @@ def launch(job, locks):
         ).returncode
 
 
-def work(jobs, failures, start=launch):
+def out_of_memory(log, since):
+    """Whether the part of the job's log after byte `since` reports that JAX or Warp ran out of memory."""
+    if not log.exists():
+        return False
+    with log.open("rb") as f:
+        f.seek(since)
+        text = f.read()
+    return b"RESOURCE_EXHAUSTED" in text or b"out of memory" in text
+
+
+def retire(alive):
+    """True if this worker may stop: another one stays to run the jobs."""
+    workers, lock = alive
+    with lock:
+        if workers[0] <= 1:
+            return False
+        workers[0] -= 1
+        return True
+
+
+def work(jobs, failures, start=launch, alive=None):
     """One worker: claims and runs unfinished jobs until none is free. Jobs that failed here go to the back of the
     queue, and after MAX_FAILURES they are left to the next pod."""
     while True:
@@ -161,15 +183,22 @@ def work(jobs, failures, start=launch):
                 continue
             first = Path(jobs[i]["runs"][0])
             print(f"[manifest] start {first.name} (seeds {jobs[i]['seeds']})", flush=True)
+            log = first.parent / "_claims" / f"{first.name}.log"
+            since = log.stat().st_size if log.exists() else 0
             code = start(jobs[i], locks)
             if code == 0 and complete(jobs[i]):
                 print(f"[manifest] done {first.name}", flush=True)
                 continue
-            failures[i] += 1
+            # shortcut: several processes failing at once stop several workers; the next pod starts with all of them.
+            shrink = alive is not None and out_of_memory(log, since) and retire(alive)
+            failures[i] += not shrink  # a run that did not fit is not a broken run
             row = {"time": datetime.now(timezone.utc).isoformat(), "host": socket.gethostname(), "exit": code}
             with (first.parent / "_claims" / f"{first.name}.failures.jsonl").open("a") as record:
                 record.write(json.dumps(row) + "\n")
             print(f"[manifest] FAILED {first.name}: exit {code}, {failures[i]} of {MAX_FAILURES}", flush=True)
+            if shrink:
+                print(f"[manifest] out of memory: {alive[0][0]} workers left", flush=True)
+                return
         finally:
             release(locks)
 
@@ -190,8 +219,9 @@ def run(args):
         group = [j for j in jobs if (j.get("critic") if j.get("critic") in per_critic else None) == critic]
         workers = per_critic.get(critic, args.workers)
         failures = [0] * len(group)
+        alive = ([workers], threading.Lock())
         with ThreadPoolExecutor(workers) as pool:
-            for worker in [pool.submit(work, group, failures) for _ in range(workers)]:
+            for worker in [pool.submit(work, group, failures, alive=alive) for _ in range(workers)]:
                 worker.result()
         lost += sum(n >= MAX_FAILURES for n in failures)
     print("[manifest] no free jobs left", flush=True)
