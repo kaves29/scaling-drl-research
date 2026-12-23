@@ -88,6 +88,8 @@ def test_train_crash_resume_and_outputs(tmp_path, monkeypatch):
     first = rows(cfg, 101)
     assert [x["transitions"] for x in first] == [0, 80, 160, 240, 320, 400, 480]
     assert not (train.run_dir(cfg, 101) / "DONE").exists()
+    with open(train.run_dir(cfg, 101) / "metrics.jsonl", "a") as f:
+        f.write('{"transitions": 5')  # a row cut off by a killed pod
 
     def watch(self):
         seen.setdefault("resumed_at", self.count)

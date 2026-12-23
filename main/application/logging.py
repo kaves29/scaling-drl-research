@@ -65,7 +65,10 @@ class RunLog:
         self.path = self.dir / "metrics.jsonl"
         kept = []
         if resume_step is not None and self.path.exists():  # rows after the restored step are produced again
-            kept = [x for x in self.path.read_text().splitlines() if json.loads(x)["transitions"] <= resume_step]
+            text = self.path.read_text()
+            # A pod killed while writing leaves a last line without its newline; that row is after the restored step.
+            lines = text[: text.rfind("\n") + 1].splitlines()
+            kept = [x for x in lines if json.loads(x)["transitions"] <= resume_step]
         atomic_write_text(self.path, "".join(x + "\n" for x in kept))
         info = get_run_info(self.cfg)
         self.wandb_id = wandb_id or uuid.uuid4().hex[:12]
