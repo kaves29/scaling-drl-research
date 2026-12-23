@@ -178,4 +178,23 @@ def test_out_of_memory_drops_workers_down_to_one(tmp_path):
         for worker in [pool.submit(manifest.work, jobs, failures, start, alive) for _ in range(3)]:
             worker.result()
     assert all(manifest.complete(job) for job in jobs)
-    assert failures == [0] * 4 and alive[0][0] == 1 and together[-1] == 1
+    assert failures == [0] * 4 and alive[0][0] == 0 and together[-1] == 1
+
+
+def test_the_last_running_worker_does_not_retire(tmp_path):
+    job = {"seeds": [1], "runs": [str(tmp_path / "project" / "run1")]}
+    alive, calls = ([2], threading.Lock()), []
+    manifest.work([], [], alive=alive)  # the other worker found nothing left and ended
+
+    def start(job, locks):
+        first = Path(job["runs"][0])
+        calls.append(1)
+        if len(calls) == 1:
+            (first.parent / "_claims" / f"{first.name}.log").write_text("RESOURCE_EXHAUSTED")
+            return 1
+        first.mkdir(parents=True)
+        (first / "DONE").touch()
+        return 0
+
+    manifest.work([job], [0], start, alive)
+    assert len(calls) == 2 and manifest.complete(job)

@@ -177,6 +177,9 @@ def work(jobs, failures, start=launch, alive=None):
             if locks is not None:
                 break
         else:
+            if alive is not None:  # only workers that still run count in retire()
+                with alive[1]:
+                    alive[0][0] -= 1
             return
         try:
             if complete(jobs[i]):  # finished by another worker between the check and the claim
