@@ -198,3 +198,18 @@ def test_the_last_running_worker_does_not_retire(tmp_path):
 
     manifest.work([job], [0], start, alive)
     assert len(calls) == 2 and manifest.complete(job)
+
+
+def test_a_pod_without_a_gpu_stops_at_once(tmp_path):
+    jobs = [{"seeds": [i], "runs": [str(tmp_path / "project" / f"run{i}")]} for i in range(3)]
+    calls = []
+
+    def start(job, locks):
+        first = Path(job["runs"][0])
+        calls.append(1)
+        (first.parent / "_claims" / f"{first.name}.log").write_text("FAILED_PRECONDITION: No visible GPU devices.")
+        return 1
+
+    with pytest.raises(SystemExit, match="no GPU"):
+        manifest.work(jobs, [0] * 3, start)
+    assert len(calls) == 1 and manifest.claim(jobs[0]) is not None  # the run stays queued

@@ -8,7 +8,8 @@ One line = one process = one condition with a few seeds. `run` starts --workers 
 the next free job of the whole list until none is left. Any number of pods may work on the same files at the same time:
 every run is claimed with a file lock in <results>/<project>/_claims (also its log and its failures). Finished jobs are
 skipped, interrupted ones resume. A job that runs out of memory stops its worker (never the last one), so a GPU that is
-too small for --workers processes ends up with as many as fit. The filesystem must support flock between nodes (CephFS does); where it does not, give
+too small for --workers processes ends up with as many as fit. A pod that loses its GPU stops at the first run that
+reports it, instead of failing every run of the queue. The filesystem must support flock between nodes (CephFS does); where it does not, give
 every pod its own part of the list with --shard i/n.
 The queue follows the claim queue of the core study (branch exp2-official, experiments/exp12/official_exp2_queue.py).
 """
@@ -146,14 +147,18 @@ def launch(job, locks):
         ).returncode
 
 
-def out_of_memory(log, since):
-    """Whether the part of the job's log after byte `since` reports that JAX or Warp ran out of memory."""
+def new_log(log, since):
+    """What the job's log holds after byte `since`, lower case."""
     if not log.exists():
-        return False
+        return b""
     with log.open("rb") as f:
         f.seek(since)
-        text = f.read()
-    return b"RESOURCE_EXHAUSTED" in text or b"out of memory" in text
+        return f.read().lower()
+
+
+def out_of_memory(text):
+    """Whether JAX or Warp reports that it ran out of memory."""
+    return b"resource_exhausted" in text or b"out of memory" in text
 
 
 def retire(alive):
@@ -192,8 +197,11 @@ def work(jobs, failures, start=launch, alive=None):
             if code == 0 and complete(jobs[i]):
                 print(f"[manifest] done {first.name}", flush=True)
                 continue
+            text = new_log(log, since)
+            if code and b"no visible gpu device" in text:  # the pod's fault: no failure is counted against the run
+                raise SystemExit(f"[manifest] this pod sees no GPU any more (run {first.name}); stopping")
             # shortcut: several processes failing at once stop several workers; the next pod starts with all of them.
-            shrink = alive is not None and out_of_memory(log, since) and retire(alive)
+            shrink = alive is not None and out_of_memory(text) and retire(alive)
             failures[i] += not shrink  # a run that did not fit is not a broken run
             row = {"time": datetime.now(timezone.utc).isoformat(), "host": socket.gethostname(), "exit": code}
             with (first.parent / "_claims" / f"{first.name}.failures.jsonl").open("a") as record:
