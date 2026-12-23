@@ -135,6 +135,34 @@ $PYTHON scripts/app/manifest.py status --jobs /abs/jobs/exp1.jsonl --verbose
 $PYTHON -m application.analysis --results-root /abs/results --out /abs/analysis
 ```
 
+## Videos on Kaggle (T4)
+
+`scripts/app/record.py` films the rover in the simulator. Turn Internet on and use a T4. Cell 1, install:
+
+```
+!git clone -q -b application-study https://github.com/kaves29/scaling-drl-research /kaggle/working/repo
+!pip install -q uv && uv venv -q --python 3.12 /tmp/env
+!cd /kaggle/working/repo/main && uv pip install -q --python /tmp/env/bin/python --index-strategy unsafe-best-match -r requirements-app.txt
+```
+
+Cell 2, the five environments with random driving (no trained policy needed):
+
+```
+%cd /kaggle/working/repo/main
+!XLA_PYTHON_CLIENT_PREALLOCATE=false /tmp/env/bin/python scripts/app/record.py --out /kaggle/working/videos
+```
+
+Cell 3, a saved policy. Upload as a Kaggle dataset: one run folder (`run_metadata.json` and `snapshots/step_*.npz`;
+`replay.npz` is not needed) and the assets folder of its environment (`assets/app_<env>/`). A run saves its policy at
+50% and 100% of training; the newest one is filmed.
+
+```
+!XLA_PYTHON_CLIENT_PREALLOCATE=false /tmp/env/bin/python scripts/app/record.py --out /kaggle/working/videos \
+    --run "/kaggle/input/<dataset>/<run folder>" --assets /kaggle/input/<dataset>/assets --episodes 5
+```
+
+Videos appear in `/kaggle/working/videos` (Output tab). They play at twice real time.
+
 ## If something stops
 
 - Start the same command again. Finished runs are skipped; an interrupted one goes on from its last save (every 100k
