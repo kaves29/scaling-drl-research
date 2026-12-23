@@ -137,7 +137,9 @@ $PYTHON -m application.analysis --results-root /abs/results --out /abs/analysis
 
 ## Videos on Kaggle (T4)
 
-`scripts/app/record.py` films the rover in the simulator. Turn Internet on and use a T4. Cell 1, install:
+`scripts/app/record.py` films the rover in the simulator. Ready notebook (cells 1 and 2, then plays the videos):
+[open in Kaggle](https://kaggle.com/kernels/welcome?src=https://github.com/kaves29/scaling-drl-research/blob/application-study/main/scripts/app/kaggle_videos.ipynb).
+Turn Internet on and use a T4. By hand, cell 1, install:
 
 ```
 !git clone -q -b application-study https://github.com/kaves29/scaling-drl-research /kaggle/working/repo
