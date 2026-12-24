@@ -52,6 +52,23 @@ def min_q(critic, obs, action):
     return jnp.min(critic(observations=obs, actions=action), 0).reshape(-1)
 
 
+TEACHING_CHUNK = 1_024  # rows per critic pass: the whole pool at once needs over 9 GB for the largest critic
+
+
+def in_chunks(f, *arrays):
+    """f over the rows of the arrays, TEACHING_CHUNK rows at a time, one after the other. f must treat rows alone."""
+    n, size = arrays[0].shape[0], TEACHING_CHUNK
+    full = n - n % size
+    out = []
+    if full:
+        blocks = tuple(x[:full].reshape(-1, size, *x.shape[1:]) for x in arrays)
+        y = jax.lax.map(lambda block: f(*block), blocks)
+        out.append(y.reshape(full, *y.shape[2:]))
+    if n > full:
+        out.append(f(*(x[full:] for x in arrays)))
+    return jnp.concatenate(out)
+
+
 def mc_returns(reward, terminated, truncated, bootstrap, gamma):
     """Discounted return to the end of each episode, one rover per column; a truncated episode or the end of
     the rollout adds gamma * bootstrap. Also whether each step's episode ended with a real termination."""
@@ -229,11 +246,12 @@ class Diagnostics:
         obs, n = batch["observation"], batch["observation"].shape[0]
         swap = jax.random.permutation(k_perm, n)
         scramble = lambda a, b: obs.at[:, a:b].set(obs[swap, a:b])  # another replay state's values
-        q = min_q(s.critic, obs, batch["action"])
+        values = functools.partial(in_chunks, lambda o, a: min_q(s.critic, o, a))
+        q = values(obs, batch["action"])
         out = {"teaching/q_std": q.std()}
         for name, (a, b) in self.features.channels.items():
             if self.critic_view[0] <= a and b <= self.critic_view[1]:
-                change = jnp.abs(min_q(s.critic, scramble(a, b), batch["action"]) - q).mean()
+                change = jnp.abs(values(scramble(a, b), batch["action"]) - q).mean()
                 out[f"teaching/q_change/{name}"] = change / (q.std() + 1e-8)
         first, last = self.features.channels["rssi"][0], self.features.channels["rssi_mask"][1]
         mean = lambda o: jnp.tanh(s.actor(observations=o).distribution.mean())
@@ -242,7 +260,7 @@ class Diagnostics:
                 mean(scramble(first, last)) - mean(obs), axis=-1
             ).mean()
         action = s.actor(observations=obs).sample(seed=k_action)
-        slope = jax.grad(lambda a: min_q(s.critic, obs, a).sum())(action)
+        slope = in_chunks(lambda o, a: jax.grad(lambda x: min_q(s.critic, o, x).sum())(a), obs, action)
         out["teaching/dq_da_norm"] = jnp.linalg.norm(slope, axis=-1).mean()
         return out
 

@@ -174,6 +174,17 @@ def test_probes_teaching_and_shares(info):
     assert np.asarray(diag.visits(s, 40)).sum() == 80
 
 
+def test_teaching_in_chunks_equals_one_pass(monkeypatch):
+    results = []
+    for chunk in (1_024, 24):  # the pool of 64 in one pass; then in 24 + 24 + 16
+        monkeypatch.setattr(diagnostics, "TEACHING_CHUNK", chunk)
+        cfg, features, learner, diag, s = setup("privileged")
+        results.append(diag._teach(s, 1, CAPACITY))
+    assert set(results[0]) == set(results[1])
+    for key, value in results[0].items():
+        np.testing.assert_allclose(results[1][key], value, rtol=1e-4, atol=1e-6, err_msg=key)
+
+
 # ---------------------------------------------------------------- episodes
 
 
