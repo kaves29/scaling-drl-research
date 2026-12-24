@@ -11,6 +11,8 @@ skipped, interrupted ones resume. A job that runs out of memory stops its worker
 too small for --workers processes ends up with as many as fit. A pod that loses its GPU stops at the first run that
 reports it, instead of failing every run of the queue. The filesystem must support flock between nodes (CephFS does); where it does not, give
 every pod its own part of the list with --shard i/n.
+Some nodes do not honour flock between each other, so a claim also creates <run>.alive (an exclusive create), which the
+worker refreshes while the job runs. Another pod takes it over only after STALE seconds without a refresh.
 The queue follows the claim queue of the core study (branch exp2-official, experiments/exp12/official_exp2_queue.py).
 """
 
@@ -18,10 +20,12 @@ import argparse
 import fcntl
 import itertools
 import json
+import os
 import socket
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,6 +38,7 @@ from application import config  # noqa: E402
 
 MAIN = Path(__file__).resolve().parents[2]
 MAX_FAILURES = 3  # of one job in one `run` call
+BEAT, STALE = 30, 300  # seconds: how often a running job's markers are refreshed, and when another pod may take over
 
 
 def study_jobs(plan, name, seeds_per_process, extra=()):
@@ -104,6 +109,46 @@ def build(args):
     print(f"[manifest] {args.study}: {expected} runs in {len(jobs)} jobs -> {out}")
 
 
+def marker(run):
+    return run.parent / "_claims" / f"{run.name}.alive"
+
+
+def mark(path):
+    """True if this pod now owns the marker: it was free, this pod's own, or not refreshed for STALE seconds."""
+    me = socket.gethostname()
+    try:
+        with path.open("x") as f:
+            f.write(me)
+        return True
+    except FileExistsError:
+        pass
+    try:
+        if time.time() - path.stat().st_mtime < STALE and path.read_text() != me:
+            return False
+        old = path.with_name(f"{path.name}.{me}.old")
+        path.rename(old)  # only one of two pods that take over succeeds
+        old.unlink()
+    except FileNotFoundError:
+        return False
+    return mark(path)
+
+
+def unmark(runs):
+    for run in runs:
+        path = marker(Path(run))
+        if path.exists() and path.read_text() == socket.gethostname():
+            path.unlink(missing_ok=True)
+
+
+def beat(job, stop):
+    while not stop.wait(BEAT):
+        for run in job["runs"]:
+            try:
+                os.utime(marker(Path(run)))
+            except OSError:  # a passing file system error must not end the refreshing
+                pass
+
+
 def claim(job):
     """Exclusive locks on all runs of a job, or None if another worker holds one. A lock ends with the processes that
     hold it (also when they are killed), so an interrupted run is free again and resumes from its last save."""
@@ -116,6 +161,11 @@ def claim(job):
             fcntl.flock(locks[-1], fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             release(locks)
+            unmark(sorted(job["runs"])[: len(locks) - 1])
+            return None
+        if not mark(marker(path)):
+            release(locks)
+            unmark(sorted(job["runs"])[: len(locks) - 1])
             return None
     return locks
 
@@ -193,7 +243,12 @@ def work(jobs, failures, start=launch, alive=None):
             print(f"[manifest] start {first.name} (seeds {jobs[i]['seeds']})", flush=True)
             log = first.parent / "_claims" / f"{first.name}.log"
             since = log.stat().st_size if log.exists() else 0
-            code = start(jobs[i], locks)
+            stop = threading.Event()
+            threading.Thread(target=beat, args=(jobs[i], stop), daemon=True).start()
+            try:
+                code = start(jobs[i], locks)
+            finally:
+                stop.set()
             if code == 0 and complete(jobs[i]):
                 print(f"[manifest] done {first.name}", flush=True)
                 continue
@@ -211,6 +266,7 @@ def work(jobs, failures, start=launch, alive=None):
                 print(f"[manifest] out of memory: {alive[0][0]} workers left", flush=True)
                 return
         finally:
+            unmark(jobs[i]["runs"])
             release(locks)
 
 

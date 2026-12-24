@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 from types import SimpleNamespace
 import multiprocessing
 import subprocess
@@ -213,3 +214,30 @@ def test_a_pod_without_a_gpu_stops_at_once(tmp_path):
     with pytest.raises(SystemExit, match="no GPU"):
         manifest.work(jobs, [0] * 3, start)
     assert len(calls) == 1 and manifest.claim(jobs[0]) is not None  # the run stays queued
+
+
+def test_a_marker_holds_off_another_pod_until_it_is_stale(tmp_path, monkeypatch):
+    job = {"seeds": [1], "runs": [str(tmp_path / "project" / "run1")]}
+    other = tmp_path / "project" / "_claims" / "run1.alive"
+    other.parent.mkdir(parents=True)
+    other.write_text("another-pod")  # it runs the job; its flock does not reach this node
+    assert manifest.claim(job) is None
+    os.utime(other, (0, 0))  # that pod was killed long ago
+    locks = manifest.claim(job)
+    assert locks is not None and other.read_text() != "another-pod"
+    manifest.unmark(job["runs"])
+    manifest.release(locks)
+    assert not other.exists()
+
+    monkeypatch.setattr(manifest, "BEAT", 0.05)
+
+    def start(job, locks):
+        os.utime(other, (0, 0))
+        time.sleep(0.5)
+        assert time.time() - other.stat().st_mtime < 60  # refreshed while the job runs
+        Path(job["runs"][0]).mkdir()
+        (Path(job["runs"][0]) / "DONE").touch()
+        return 0
+
+    manifest.work([job], [0], start)
+    assert manifest.complete(job) and not other.exists()
