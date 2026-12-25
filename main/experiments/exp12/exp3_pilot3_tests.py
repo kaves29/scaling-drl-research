@@ -6,6 +6,7 @@ from functools import partial
 import json
 import os
 from pathlib import Path
+import resource
 import subprocess
 import time
 from typing import NamedTuple
@@ -641,6 +642,9 @@ def main(arguments=None, budget=Budget()):
             "workers": args.workers,
             "load_seconds": loaded - began,
             "run_seconds": time.monotonic() - loaded,
+            "peak_mb_main": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024,
+            "peak_mb_worker": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+            // 1024,
         },
         "result": result,
     }

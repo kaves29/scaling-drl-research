@@ -34,7 +34,7 @@ monitor=$!
 trap 'kill "$monitor" 2>/dev/null || true' EXIT
 run_parent() {
     mkdir -p "$results/parents/$1"
-    flock -n "$results/parents/$1/.lock" /usr/bin/time -v \
+    flock -n "$results/parents/$1/.lock" \
         "$python" -B -m experiments.exp12.exp3_pilot3_tests --stage "$stage" \
         --run-dir "$exp2/$1" --exp2-commit "$exp2_sha" --results "$results/parents" \
         --workers "$workers" >> "$results/logs/$1_$stage.log" 2>&1 ||
