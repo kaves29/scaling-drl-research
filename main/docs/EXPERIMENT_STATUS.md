@@ -1,5 +1,19 @@
 # Exp1/Exp2 scientific and validation status
 
+## Experiment 3 Pilot 3: critic size, line and brakes (25 December 2026)
+
+Go/no-go pilot on finished official Exp2 runs. [Design](exp3_pilot3_design.md),
+[plan with the stage rule](exp3_pilot3_plan.md). Code: `exp3_pilot3_*.py` in
+`experiments/exp12/`, launcher `infra/delta/exp3_pilot3.sbatch`. Stages run in the
+order `screen`, `a`, `b`; the launcher takes a list of parents, so the dog-run and
+humanoid-run parents go first and the other twelve can be added later from the same
+commit. `python -m experiments.exp12.exp3_pilot3_gates --results DIR --stage 1` gives
+the interim reading (never a GO); `--stage final` needs all 24 parents.
+Engineering evidence is CPU only: tests, and full-size states written by the Exp2 code
+at `954b51e`. A real cluster state, GPU memory and GPU time are not yet checked. The
+two hand tasks were trained at discount 0.95, the plan says 0.99; Test A refuses them
+until the owner decides (`--approved-discounts`). No job has been submitted.
+
 ## Experiment 3 mechanism pilots (24 November 2026)
 
 The opt-in Exp3 diagnostic branch is based on the Delta replay-pilot tip

@@ -202,8 +202,6 @@ def read_rows(results, environments):
             if any(part[k] != parts["a"][k] for k in ("identity", "provenance")):
                 raise ValueError(f"{directory.name}: files from different parents")
             sources.add(json.dumps([part["source"], part["budget"]], sort_keys=True))
-        if not parts["screen"]["result"]["usable"]:
-            raise ValueError(f"{directory.name}: replaced by the screen, remove it")
         a = parts["a"]["result"]
         returns = parts["b"]["result"]["returns"] if "b" in parts else None
         noisy = parts["screen"]["result"]["returns"]["parent_noisy"]
