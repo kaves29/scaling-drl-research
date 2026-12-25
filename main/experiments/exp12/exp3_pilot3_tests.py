@@ -1,21 +1,50 @@
 """Exp3 Pilot 3: the price of noise (Test A) and the line/brakes swap (Test B)."""
 
-from dataclasses import dataclass
+import argparse
+from dataclasses import asdict, dataclass
 from functools import partial
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
 from typing import NamedTuple
 
+import flax.serialization
 import jax
 import jax.numpy as jnp
 import numpy as np
+from omegaconf import OmegaConf
 
-from experiments.exp12.exp3_pilot3_critic import critic_q, policy, squash
-from experiments.exp12.exp3_pilot3_load import env_args
+from experiments.exp12.exp3_pilot3_critic import (
+    critic_q,
+    mixed_q,
+    policy,
+    smoothed_slope,
+    squash,
+)
+from experiments.exp12.exp3_pilot3_load import env_args, load_parent
 from experiments.exp12.exp3_pilot3_sim import SimPool
 from experiments.exp12.online_exp2_pilot import _seed
+from experiments.exp12.precision import (
+    configure_compilation_cache,
+    set_matmul_precision,
+)
+from scale_rl.agents.sac.sac_update import update_actor
+from utils.atomic_io import atomic_write_bytes, atomic_write_text
 
 NOISES = (0.5, 1.0, 1.25)
 APPROVED_DISCOUNTS = (0.99,)
 CLAIM_CHUNK = 128
+# arm: (critic supplying the line, critic supplying the brakes); arm 0 is the parent.
+ARMS = {
+    1: ("small", "small"),
+    2: ("large", "large"),
+    3: ("large", "small"),
+    4: ("small", "large"),
+    5: ("large", "large"),  # with the temperature rescaled to the large critic's spread
+}
+PATH = (0.25, 0.5, 0.75)
 
 
 @dataclass(frozen=True)
@@ -330,3 +359,295 @@ def test_a(parent, workers, budget=Budget(), approved_discounts=APPROVED_DISCOUN
             name: values[name].tolist() for name in ("real", *parent.critics)
         }
     return result
+
+
+def replay_batches(parent, budget, start=0, stop=None):
+    """The same saved states and random keys for every arm."""
+    seed = _seed(
+        "exp3-pilot3-b", parent.identity["environment"], parent.identity["seed"]
+    )
+    rows = np.random.default_rng(seed).integers(
+        0, len(parent.replay_observations), (budget.updates, budget.batch_size)
+    )[start:stop]
+    keys = jax.random.split(jax.random.PRNGKey(seed), budget.updates)[start:stop]
+    obs = parent.normalize(parent.replay_observations[rows])
+    return jnp.asarray(obs, jnp.float32), keys
+
+
+@partial(jax.jit, static_argnames="slope_samples")
+def _update_arms(actors, parent_actor, critics, alphas, obs, keys, slope_samples):
+    q = {name: critic_q(critic) for name, critic in critics.items()}
+
+    def body(actors, inputs):
+        obs, key = inputs
+        action_key, slope_key = jax.random.split(key)
+        mean, std = policy(parent_actor, obs)
+        slopes = {
+            name: smoothed_slope(f, obs, mean, std, slope_key, slope_samples)
+            for name, f in q.items()
+        }
+
+        def update(arm, line, brakes):
+            def critic(observations, actions):
+                if line == brakes:  # mixing a critic with itself changes nothing
+                    return q[line](observations, actions)
+                return mixed_q(
+                    q[line],
+                    q[brakes],
+                    observations,
+                    actions,
+                    jnp.tanh(mean),
+                    slopes[line],
+                    slopes[brakes],
+                )
+
+            return update_actor(
+                action_key,
+                actors[arm],
+                critic,
+                lambda: alphas[arm],
+                {"observation": obs},
+                False,
+            )[0]
+
+        norms = {k: jnp.linalg.norm(g, axis=-1).mean() for k, g in slopes.items()}
+        return {arm: update(arm, *parts) for arm, parts in ARMS.items()}, norms
+
+    return jax.lax.scan(body, actors, (obs, keys))
+
+
+def temperatures(parent, spread):
+    alphas = {arm: parent.alpha for arm in ARMS}
+    alphas[5] = parent.alpha * spread["large"] / spread["small"]
+    return alphas
+
+
+def train_arms(parent, spread, budget=Budget()):
+    """Actors of every arm at each save point, and the critics' mean slope sizes."""
+    if any(step % budget.chunk for step in (*budget.saves, budget.updates)):
+        raise ValueError("save points must be multiples of the compiled chunk")
+    start = jax.tree.map(jnp.asarray, parent.actor)
+    actors, saved, norms = dict.fromkeys(ARMS, start), {}, []
+    for step in range(0, budget.updates + 1, budget.chunk):
+        if step in budget.saves:
+            saved[step] = {0: parent.actor, **actors}
+        if step < budget.updates:
+            obs, keys = replay_batches(parent, budget, step, step + budget.chunk)
+            actors, norm = _update_arms(
+                actors,
+                start,
+                parent.critics,
+                temperatures(parent, spread),
+                obs,
+                keys,
+                budget.slope_samples,
+            )
+            norms.append(norm)
+    slopes = {k: float(np.mean([n[k] for n in norms])) for k in parent.critics if norms}
+    if not all(np.all(np.isfinite(x)) for x in jax.tree.leaves(actors)):
+        raise ValueError("nonfinite trained actor")
+    return saved, slopes
+
+
+def evaluate_policies(parent, actors, rules, seeds, workers, per_round, env_kwargs):
+    """Whole-episode returns, in raw rewards, from the same starts and noise draws."""
+    # Constant array shapes keep each policy's rounding, hence its return, unchanged
+    # whatever else is evaluated beside it.
+    actors = stack_actors(actors + [actors[0]] * (1 + len(ARMS) - len(actors)))
+    names, returns = list(rules), {}
+    with SimPool(workers, env_kwargs, list(seeds) * per_round) as pool:
+        for first in range(0, len(names), per_round):
+            group = names[first : first + per_round]
+            padded = group + [group[0]] * (per_round - len(group))
+            columns = np.repeat([rules[name] for name in padded], len(seeds), axis=0).T
+            rule = Rule(
+                columns[0].astype(int),
+                columns[1].astype(int),
+                columns[2].astype(np.float32),
+                columns[3].astype(np.float32),
+            )
+            pool.reset()
+            run = play(
+                pool,
+                actors,
+                rule,
+                np.tile(noise_keys(seeds, 0), (per_round, 1)),
+                parent.normalize,
+                pool.episode_decisions,
+                np.arange(len(pool.obs)),
+            )
+            totals = run["rewards"].sum(0).reshape(per_round, len(seeds))
+            returns.update((name, row.tolist()) for name, row in zip(group, totals))
+    return returns
+
+
+def evaluation_seeds(parent, budget):
+    env, seed = parent.identity["environment"], parent.identity["seed"]
+    count = budget.evaluation_episodes
+    return [_seed("exp3-pilot3-eval", env, seed, i) for i in range(count)]
+
+
+def path_claims(parent, actors, budget):
+    """What each critic promises for moving the average action toward its own actor."""
+    seed = _seed(
+        "exp3-pilot3-path", parent.identity["environment"], parent.identity["seed"]
+    )
+    rows = np.random.default_rng(seed).integers(
+        0, len(parent.replay_observations), budget.path_states
+    )
+    obs = parent.normalize(parent.replay_observations[rows])
+    obs = jnp.asarray(obs, jnp.float32)
+    start = jnp.tanh(policy(actors[0], obs)[0])
+    claims = {}
+    for arm in (1, 2):
+        q = jax.jit(critic_q(parent.critics[ARMS[arm][0]]))
+        end = jnp.tanh(policy(actors[arm], obs)[0])
+        base = q(obs, start)
+        claims[f"arm{arm}"] = {
+            str(f): float((q(obs, (1 - f) * start + f * end) - base).mean())
+            for f in (*PATH, 1.0)
+        }
+    return claims
+
+
+def test_b(parent, spread, workers, budget=Budget()):
+    """Train copies of the actor on frozen critic mixes, then compare real returns."""
+    saved, slopes = train_arms(parent, spread, budget)
+    actors = saved[budget.main_update]
+    rules = {}
+    for arm in actors:
+        rules[f"arm{arm}_noisy"] = arm, arm, 1.0, 1.0
+        rules[f"arm{arm}_mean"] = arm, arm, 0.0, 1.0
+    rules["mean1_noise2"] = 1, 2, 1.0, 1.0
+    rules["mean2_noise1"] = 2, 1, 1.0, 1.0
+    for arm in (1, 2):
+        rules.update({f"path{arm}_{f}": (arm, arm, 0.0, f) for f in PATH})
+    returns = evaluate_policies(
+        parent,
+        list(actors.values()),
+        rules,
+        evaluation_seeds(parent, budget),
+        workers,
+        budget.policies_per_round,
+        env_args(parent.cfg),
+    )
+    result = {
+        "returns": returns,
+        "temperatures": {
+            f"arm{arm}": float(a) for arm, a in temperatures(parent, spread).items()
+        },
+        "path_claims": path_claims(parent, actors, budget),
+        "slope_norm": slopes,
+    }
+    return result, saved
+
+
+def screen(parent, workers, budget=Budget()):
+    """Untouched and random returns, measured before any Test A or B result."""
+    seeds = evaluation_seeds(parent, budget)
+    kwargs = env_args(parent.cfg)
+    rules = {"parent_noisy": (0, 0, 1.0, 1.0), "parent_mean": (0, 0, 0.0, 1.0)}
+    returns = evaluate_policies(
+        parent, [parent.actor], rules, seeds, workers, budget.policies_per_round, kwargs
+    )
+    with SimPool(workers, kwargs, seeds) as pool:
+        shape = pool.episode_decisions, pool.action_dim
+        actions = [np.random.default_rng(s).uniform(-1, 1, shape) for s in seeds]
+        rewards = [pool.step(a)[1] for a in np.stack(actions, 1).astype(np.float32)]
+    returns["random"] = np.sum(rewards, 0).tolist()
+    noisy, random = returns["parent_noisy"], returns["random"]
+    error = np.sqrt((np.var(noisy, ddof=1) + np.var(random, ddof=1)) / len(seeds))
+    return {
+        "returns": returns,
+        "saved_eval_returns": parent.saved_eval_returns,  # mean action, by the Exp2 run
+        "usable": bool(np.mean(noisy) - np.mean(random) > 3 * error),
+    }
+
+
+def code_commit():
+    """The running commit; results from edited code could not be reproduced."""
+    git = partial(subprocess.check_output, cwd=Path(__file__).parent, text=True)
+    if git(["git", "status", "--porcelain", "--untracked-files=no"]).strip():
+        raise ValueError("commit the code before running: tracked files are modified")
+    return git(["git", "rev-parse", "HEAD"]).strip()
+
+
+def main(arguments=None, budget=Budget()):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stage", choices=("screen", "a", "b"), required=True)
+    parser.add_argument("--run-dir", type=Path, required=True, help="one Exp2 run")
+    parser.add_argument("--exp2-commit", required=True)
+    parser.add_argument("--results", type=Path, required=True)
+    parser.add_argument("--workers", type=int, default=len(os.sched_getaffinity(0)))
+    parser.add_argument(
+        "--approved-discounts", type=float, nargs="+", default=APPROVED_DISCOUNTS
+    )
+    args = parser.parse_args(arguments)
+    out = args.results / args.run_dir.name
+    source = {"pilot_commit": code_commit(), "exp2_commit": args.exp2_commit}
+
+    def finished(stage):
+        path = out / f"{stage}.json"
+        if not path.is_file():
+            return None
+        record = json.loads(path.read_text())
+        if record["source"] != source or record["budget"] != settings:
+            raise ValueError(f"{path} was written by another commit or budget")
+        return record
+
+    settings = json.loads(json.dumps(asdict(budget)))
+    if finished(args.stage):
+        print(f"{out.name} {args.stage}: already finished", flush=True)
+        return
+    if args.stage != "screen":
+        screened = finished("screen")
+        if screened is None:
+            raise ValueError("run the screen stage first")
+        if not screened["result"]["usable"]:
+            raise ValueError("no better than random: replace with the next seed")
+    noise = finished("a") if args.stage == "b" else None
+    if args.stage == "b" and noise is None:
+        raise ValueError("Test B needs the spreads measured by Test A")
+
+    set_matmul_precision()
+    configure_compilation_cache()
+    began = time.monotonic()
+    parent = load_parent(args.run_dir, args.exp2_commit)
+    loaded = time.monotonic()
+    if args.stage == "screen":
+        result = screen(parent, args.workers, budget)
+    elif args.stage == "a":
+        result = test_a(parent, args.workers, budget, args.approved_discounts)
+    else:
+        result, actors = test_b(parent, noise["result"]["spread"], args.workers, budget)
+        params = {
+            str(step): {str(arm): actor.params for arm, actor in arms.items()}
+            for step, arms in actors.items()
+        }
+        atomic_write_bytes(out / "actors.msgpack", flax.serialization.to_bytes(params))
+    record = {
+        "stage": args.stage,
+        "identity": parent.identity,
+        "source": source,
+        "budget": settings,
+        "discount": parent.gamma,
+        "reward_scale": parent.reward_scale,
+        "temperature": parent.alpha,
+        "provenance": parent.provenance,
+        "config": OmegaConf.to_container(parent.cfg, resolve=True),
+        "runtime": {
+            "device": jax.devices()[0].device_kind,
+            "jax": jax.__version__,
+            "workers": args.workers,
+            "load_seconds": loaded - began,
+            "run_seconds": time.monotonic() - loaded,
+        },
+        "result": result,
+    }
+    text = json.dumps(record, indent=1, allow_nan=False)
+    atomic_write_text(out / f"{args.stage}.json", text + "\n")
+    print(f"{out.name} {args.stage}: {record['runtime']}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

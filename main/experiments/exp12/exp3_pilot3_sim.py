@@ -100,8 +100,7 @@ class SimPool:
     def __init__(self, workers, env_kwargs, seeds, *, group=1, lifted=False):
         groups = np.arange(len(seeds)).reshape(-1, group)
         self.blocks = [
-            block.ravel()
-            for block in np.array_split(groups, min(workers, len(groups)))
+            block.ravel() for block in np.array_split(groups, min(workers, len(groups)))
         ]
         env_kwargs = {k: v for k, v in env_kwargs.items() if k != "seed"}
         context = multiprocessing.get_context("spawn")
