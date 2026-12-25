@@ -10,10 +10,13 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from omegaconf import OmegaConf
 
 from experiments import online_exp2
 from experiments.exp12 import exp3_pilot3_critic as split
 from experiments.exp12 import exp3_pilot3_load as load
+from experiments.exp12 import exp3_pilot3_sim as sim
+from experiments.exp12.exp3_pilot import EvaluationEnv
 from experiments.exp12.state import latest_state_dir
 from tests.exp12_helpers import patch_wandb
 
@@ -254,3 +257,91 @@ def test_squashed_action_matches_the_agents_distribution(saved):
         np.testing.assert_allclose(action, expected, atol=1e-5)
         np.testing.assert_allclose(log_prob, dist.log_prob(expected), rtol=1e-3)
         assert np.all(np.abs(action) <= 1)
+
+
+ENVS = [("dmc", "humanoid-run"), ("dmc", "dog-run"), ("myosuite", "myo-pen-twirl")]
+
+
+def env_kwargs(env_type, name):
+    return dict(
+        env_type=env_type,
+        env_name=name,
+        rescale_action=True,
+        no_termination=False,
+        action_repeat=2,
+        reward_scale=1.0,
+        max_episode_steps=1000 if env_type == "dmc" else 100,
+    )
+
+
+def drive(pool, actions):
+    steps = [pool.obs.copy()]
+    for action in actions:
+        steps.append(np.concatenate([np.atleast_2d(x.T).T for x in pool.step(action)], 1))
+    return steps
+
+
+@pytest.mark.parametrize("env_type, name", ENVS)
+def test_forked_simulator_continues_bit_for_bit(env_type, name):
+    with sim.SimPool(1, env_kwargs(env_type, name), [5, 99], group=2) as pool:
+        size = pool.action_dim
+        rng = np.random.default_rng(0)
+        for _ in range(4):
+            pool.step(rng.uniform(-0.3, 0.3, (2, size)).astype(np.float32))
+        pool.fork([(0, 1)])
+        np.testing.assert_array_equal(pool.obs[0], pool.obs[1])
+        for _ in range(12):
+            action = rng.uniform(-0.3, 0.3, (1, size)).astype(np.float32)
+            obs, reward, terminated, _ = pool.step(np.repeat(action, 2, 0))
+            np.testing.assert_array_equal(obs[0], obs[1])
+            assert reward[0] == reward[1] and terminated[0] == terminated[1]
+
+
+@pytest.mark.parametrize("env_type, name", ENVS)
+def test_pool_matches_the_single_environment_evaluator(env_type, name):
+    """Same starts and transitions as exp3_pilot.EvaluationEnv, for any worker count."""
+    kwargs = env_kwargs(env_type, name)
+    cfg = OmegaConf.create({"env": kwargs})
+    seeds, runs = [11, 12, 13], []
+    actions = None
+    for workers in (1, 2):
+        with sim.SimPool(workers, kwargs, seeds) as pool:
+            if actions is None:
+                rng = np.random.default_rng(1)
+                actions = rng.uniform(-1, 1, (6, 3, pool.action_dim)).astype(np.float32)
+            runs.append(drive(pool, actions))
+            pool.reset()
+            runs.append(drive(pool, actions))
+    for run in runs[1:]:
+        for a, b in zip(runs[0], run):
+            np.testing.assert_array_equal(a, b)
+    env = EvaluationEnv(cfg, 0)
+    try:
+        for slot, seed in enumerate(seeds):
+            obs, _ = env.reset(seed=seed)
+            np.testing.assert_array_equal(obs[0], runs[0][0][slot])
+            for t in range(len(actions)):
+                obs, reward, term, trunc, _ = env.step(actions[t, slot : slot + 1])
+                if term[0] or trunc[0]:
+                    break
+                np.testing.assert_array_equal(obs[0], runs[0][t + 1][slot, : obs.shape[1]])
+                assert reward[0] == runs[0][t + 1][slot, obs.shape[1]]
+    finally:
+        env.close()
+
+
+def test_time_limit_is_lifted_only_on_request():
+    kwargs = env_kwargs("myosuite", "myo-key-turn")
+    for lifted in (False, True):
+        with sim.SimPool(1, kwargs, [1], lifted=lifted) as pool:
+            assert pool.episode_decisions == 50
+            ended = [
+                pool.step(np.zeros((1, pool.action_dim), np.float32))[3][0] for _ in range(105)
+            ]
+        assert (ended.index(True) if any(ended) else None) == (None if lifted else 49)
+
+
+def test_worker_errors_reach_the_caller():
+    with sim.SimPool(1, env_kwargs("dmc", "humanoid-run"), [1]) as pool:
+        with pytest.raises(RuntimeError, match="simulator worker failed"):
+            pool.step(np.zeros((1, 3), np.float32))
