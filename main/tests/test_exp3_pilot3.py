@@ -1,21 +1,25 @@
 """CPU checks for Experiment 3 Pilot 3 on a small saved Experiment 2 state."""
 
+import dataclasses
 import hashlib
 import json
 import pickle
 import shutil
 from unittest.mock import patch
 
+from flax import struct
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 from omegaconf import OmegaConf
+from tensorflow_probability.substrates import jax as tfp
 
 from experiments import online_exp2
 from experiments.exp12 import exp3_pilot3_critic as split
 from experiments.exp12 import exp3_pilot3_load as load
 from experiments.exp12 import exp3_pilot3_sim as sim
+from experiments.exp12 import exp3_pilot3_tests as pilot
 from experiments.exp12.exp3_pilot import EvaluationEnv
 from experiments.exp12.state import latest_state_dir
 from tests.exp12_helpers import patch_wandb
@@ -345,3 +349,156 @@ def test_worker_errors_reach_the_caller():
     with sim.SimPool(1, env_kwargs("dmc", "humanoid-run"), [1]) as pool:
         with pytest.raises(RuntimeError, match="simulator worker failed"):
             pool.step(np.zeros((1, 3), np.float32))
+
+
+# A two-state problem with known values. Noise is +1 or -1 with equal chance, so all
+# 2**HORIZON noise sequences can be enumerated and no sampling error remains.
+TOY_GAMMA, TOY_ALPHA, TOY_HORIZON = 0.3, 0.2, 12
+ATOMS = jnp.array([[-1.0], [1.0]])
+
+
+@struct.dataclass
+class ToyActor:
+    mean: jax.Array
+    std: jax.Array
+
+    def __call__(self, observations):
+        mean, std = observations @ self.mean, observations @ self.std
+        return tfp.distributions.TransformedDistribution(
+            tfp.distributions.MultivariateNormalDiag(mean, std), tfp.bijectors.Tanh()
+        )
+
+
+def toy_reward(state, a):
+    return jnp.where(state == 0, 1.0 - 2.0 * a**2, 0.5 * a - (a - 0.3) ** 2)
+
+
+def toy_next(state, a):
+    return jnp.where(state == 0, a > 0.45, a > -0.2).astype(int)
+
+
+@struct.dataclass
+class ToyCritic:
+    """Exact soft action value of the 1x policy, for rewards multiplied by scale."""
+
+    values: jax.Array
+    scale: float
+
+    def __call__(self, observations, actions):
+        state, a = observations.argmax(-1), actions[:, 0]
+        future = self.values[toy_next(state, a)]
+        return (self.scale * toy_reward(state, a) + TOY_GAMMA * future)[:, None]
+
+
+TOY = ToyActor(jnp.array([[0.3], [-0.1]]), jnp.array([[0.4], [0.5]]))
+
+
+def toy_critic(scale):
+    values = jnp.zeros(2)
+    for _ in range(40):
+        states = jnp.repeat(jnp.arange(2), 2)
+        mean, std = split.policy(TOY, jnp.eye(2)[states])
+        a, log_prob = split.squash(mean, std, jnp.tile(ATOMS, (2, 1)))
+        q = ToyCritic(values, scale)(jnp.eye(2)[states], a)[:, 0]
+        values = (q - TOY_ALPHA * log_prob).reshape(2, 2).mean(1)
+    return ToyCritic(values, scale)
+
+
+def toy_rollouts(noise):
+    paths = 2**TOY_HORIZON
+    bits = (np.arange(paths) >> np.arange(TOY_HORIZON)[:, None]) & 1
+    state, states, rewards, log_probs = jnp.zeros(paths, int), [], [], []
+    for row in bits:
+        mean, std = split.policy(TOY, jnp.eye(2)[state])
+        a, log_prob = split.squash(mean, noise * std, ATOMS[row])
+        states.append(state)
+        rewards.append(toy_reward(state, a[:, 0]))
+        log_probs.append(log_prob)
+        state = toy_next(state, a[:, 0])
+    return map(np.array, (states, rewards, log_probs))
+
+
+@pytest.mark.parametrize("scale", [1.0, 2.0])
+def test_claimed_gain_equals_real_gain_for_an_exact_critic(scale):
+    states, rewards, log_probs = toy_rollouts(0.5)
+    _, base_rewards, base_log_probs = toy_rollouts(1.0)
+    alive = np.ones(rewards.shape, bool)
+    value = lambda r, lp, unit: sum(
+        part.mean() for part in pilot.soft_return(r, lp, alive, TOY_ALPHA, TOY_GAMMA, unit)
+    )
+
+    def real(unit):
+        return value(rewards, log_probs, unit) - value(base_rewards, base_log_probs, unit)
+
+    assert len(np.unique(states)) == 2
+    q, entropy, _ = pilot.noise_advantage(
+        TOY,
+        {"exact": toy_critic(scale)},
+        TOY_ALPHA,
+        jnp.eye(2)[states.ravel()],
+        0.5,
+        ATOMS[:, None],
+    )
+    advantage = (np.asarray(q["exact"]) + np.asarray(entropy)).reshape(states.shape)
+    claimed = pilot.discounted(advantage, alive, TOY_GAMMA).mean()
+    np.testing.assert_allclose(claimed, real(scale), atol=1e-4)
+    # Ignoring the reward scale puts the two sides in different units.
+    assert scale == 1 or abs(claimed - real(1.0)) > 1e-2
+
+
+def test_discounting_stops_when_the_episode_ends():
+    values = np.ones((4, 2))
+    alive = np.array([[1, 1], [1, 1], [0, 1], [0, 1]], bool)
+    np.testing.assert_allclose(pilot.discounted(values, alive, 0.5), [1.5, 1.875])
+
+
+SMALL = pilot.Budget(
+    episodes=4,
+    starts_per_episode=2,
+    decisions=6,
+    actions=4,
+    batch_episodes=2,
+    updates=6,
+    saves=(3, 6),
+    main_update=3,
+    batch_size=8,
+    slope_samples=4,
+    chunk=3,
+    evaluation_episodes=2,
+    policies_per_round=5,
+    path_states=16,
+)
+
+
+@pytest.fixture(scope="module")
+def parent(saved):
+    return load.load_parent(saved[0], saved[1].source_commit)
+
+
+def test_noise_test_is_reproducible_and_paired(parent):
+    first, second = (pilot.test_a(parent, workers, SMALL) for workers in (1, 2))
+    assert first == second
+    assert first["starts"] in (8, 16)
+    assert set(first["claimed_gain"]) == {"0.5", "1.25"}
+    for noise in ("0.5", "1.25"):
+        assert set(first["claimed_gain"][noise]) == {"small", "large"}
+        assert np.isfinite(first["real_gain"][noise]["gain"])
+        assert first["real_gain"][noise]["se"] > 0
+    assert set(first["spread"]) == {"small", "large"}
+    json.dumps(first, allow_nan=False)
+
+
+def test_unclear_gain_doubles_the_starts_once(parent):
+    huge_error = lambda values: (0.0, 1.0)
+    with patch.object(pilot, "clustered", huge_error):
+        result = pilot.test_a(parent, 1, SMALL)
+    assert (result["starts"], result["clear"]) == (16, False)
+    with patch.object(pilot, "clustered", lambda values: (10.0, 1.0)):
+        result = pilot.test_a(parent, 1, SMALL)
+    assert (result["starts"], result["clear"]) == (8, True)
+
+
+def test_critic_trained_at_another_discount_needs_approval(parent):
+    other = dataclasses.replace(parent, gamma=0.95)
+    with pytest.raises(ValueError, match="discount"):
+        pilot.test_a(other, 1, SMALL)
