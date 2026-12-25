@@ -1,0 +1,24 @@
+# Strategic merge patch for an unsubmitted unified Job template.
+# Default two parent workers, six CPU cores each.
+spec:
+  template:
+    spec:
+      nodeSelector:
+        nvidia.com/gpu.product: null
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: nvidia.com/gpu.memory
+                    operator: Gt
+                    values: ["19073"]
+      containers:
+        - name: pilot
+          resources:
+            requests: &pilot_resources
+              cpu: "12"
+              memory: 64Gi
+              ephemeral-storage: 20Gi
+              nvidia.com/gpu: 1
+            limits: *pilot_resources

@@ -1,0 +1,651 @@
+{
+ "command": "PYTHONPATH=main python phase_profile.py 256 64 <envs> (scratch wrapper around infra.nrp.exp3_pilot2_profile.run with per-group, warmup/learning collect and per-rule update timers)",
+ "matched_pair_odd_increments": {
+  "fixture": "horizon 256, replay minimum 64, both assay positions",
+  "myo-key-turn": {
+   "one_raw_step_interactions_not_boundary_limited": 48,
+   "outcome": "completed in this trial",
+   "terminations": 26,
+   "truncations": 24
+  },
+  "myo-pen-twirl": {
+   "boundary_limited": 9,
+   "one_raw_step_interactions_not_boundary_limited": 63,
+   "outcome": "ValueError matched branch interaction schedules diverged at horizon",
+   "terminations": 65
+  }
+ },
+ "parallel_overhead": {
+  "children_with_compile_cache_trial1": {
+   "child_run_seconds": [
+    [
+     7.41,
+     6.48,
+     6.18
+    ],
+    [
+     5.91,
+     4.8,
+     4.64
+    ]
+   ],
+   "parent_shard_seconds": [
+    8.24,
+    4.33
+   ],
+   "wall": 18.4
+  },
+  "children_with_compile_cache_trial2": {
+   "child_run_seconds": [
+    [
+     6.38,
+     5.34,
+     5.09
+    ],
+    [
+     5.73,
+     4.62,
+     4.49
+    ]
+   ],
+   "parent_shard_seconds": [
+    7.62,
+    4.19
+   ],
+   "wall": 17.29
+  },
+  "fixture": "dog-run, horizon 256, replay minimum 1, four branch processes",
+  "no_compile_cache": {
+   "assays": [
+    {
+     "children_import_done": [
+      2.04,
+      2.04,
+      2.04
+     ],
+     "children_run_end": [
+      10.97,
+      9.83,
+      9.39
+     ],
+     "parent_shard": [
+      0.06,
+      8.72
+     ],
+     "total": 11.34
+    },
+    {
+     "children_import_done": [
+      2.21,
+      2.22,
+      2.22
+     ],
+     "children_run_end": [
+      10.27,
+      9.11,
+      8.79
+     ],
+     "parent_shard": [
+      0.04,
+      4.58
+     ],
+     "total": 10.62
+    }
+   ],
+   "wall": 22.55
+  },
+  "parent_and_children_cached_totals": {
+   "digest": "612de63d6cc7 (matches round 4 dog1/dog4)",
+   "four_processes": [
+    17.4,
+    17.48
+   ],
+   "serial": [
+    22.64,
+    22.47,
+    22.69
+   ]
+  },
+  "per_assay_wall_cached": {
+   "four_processes": [
+    [
+     7.68,
+     7.57
+    ],
+    [
+     7.65,
+     7.41
+    ]
+   ],
+   "serial": [
+    [
+     11.42,
+     10.17
+    ],
+    [
+     11.81,
+     10.34
+    ]
+   ]
+  }
+ },
+ "phase_before_warmup_cache": {
+  "dog-run": {
+   "run": {
+    "counts": {
+     "KL": 26520,
+     "assay": 2,
+     "collection": 3072,
+     "critic": 2,
+     "env": 3072,
+     "evaluation": 336,
+     "hash": 4,
+     "journal": 260,
+     "parent_save": 4,
+     "policy": 3072,
+     "restore": 20,
+     "snapshot": 288,
+     "temperature": 3120,
+     "update": 2600
+    },
+    "digest": "0dd06e821f1f5693af916d9a5fbe781e9b9ab68906809d15765f8a19dc741d6f",
+    "env": "dog-run",
+    "heldout": "14b32850d383870fd070e3b8fd77cf9719b27dee2d6fe4f505436f21713cb115",
+    "phases": {
+     "KL": 7.690576447639614,
+     "assay": 2.540783839998767,
+     "collection": 0.568038759753108,
+     "critic": 0.36049554077908397,
+     "env": 3.130159641848877,
+     "evaluation": 0.343924667686224,
+     "hash": 0.00484491465613246,
+     "journal": 0.4788116633426398,
+     "parent_save": 0.11546829203143716,
+     "policy": 0.3275927237700671,
+     "restore": 6.7069195210933685e-06,
+     "snapshot": 0.16852408973500133,
+     "temperature": 0.7266181611921638,
+     "update": 2.581271175527945
+    },
+    "rows": 20,
+    "seconds": 19.080471166875213,
+    "shadow": "5733cd7be28fca7d92f77648c8c6a267f5a55a3fe3834f3b6df2b83c6577e1e4",
+    "state": "7a38c6c2487199fc55501c153a3fb8d0b90a72e0f19f99ca3cce6470ea20f830",
+    "verify_seconds": 0.05906220804899931,
+    "warmup": 64
+   },
+   "split": {
+    "collect": {
+     "learning": 2.059743033722043,
+     "warmup": 1.9642190595623106
+    },
+    "env": "dog-run",
+    "groups": {
+     "A-large-learning-0.003": 2.5488076671026647,
+     "A-large-learning-0.01": 1.8244206251110882,
+     "A-small-learning-0.003": 3.8562898749951273,
+     "A-small-learning-0.01": 1.8333065418992192,
+     "B-large-frozen-stock": 0.7226860830560327,
+     "B-large-learning-stock": 0.7853775422554463,
+     "B-small-frozen-stock": 1.1264166252221912,
+     "B-small-learning-stock": 0.768198125064373,
+     "C-small-frozen-matched-pair": 2.4657922498881817,
+     "C-small-learning-matched-pair": 2.6118163329083472
+    },
+    "update": {
+     "capped": 7.539423127658665,
+     "matched": 2.792129998328164,
+     "stock": 0.6650939756073058
+    }
+   }
+  },
+  "humanoid-run": {
+   "run": {
+    "counts": {
+     "KL": 26520,
+     "assay": 2,
+     "collection": 3072,
+     "critic": 2,
+     "env": 3072,
+     "evaluation": 336,
+     "hash": 4,
+     "journal": 260,
+     "parent_save": 4,
+     "policy": 3072,
+     "restore": 20,
+     "snapshot": 288,
+     "temperature": 3120,
+     "update": 2600
+    },
+    "digest": "8a40331f52ffe27942a1992b72ecb9017948c882336538a30397945c1c39bf23",
+    "env": "humanoid-run",
+    "heldout": "57848ad105fa783b99500a6165a621171a7074dcce1aa96269ea409f0292af76",
+    "phases": {
+     "KL": 7.383636323269457,
+     "assay": 1.1658622950781137,
+     "collection": 0.5419093291275203,
+     "critic": 0.40775233297608793,
+     "env": 1.1207965845242143,
+     "evaluation": 0.36355921905487776,
+     "hash": 0.0044495409820228815,
+     "journal": 0.3574352862779051,
+     "parent_save": 0.17346224910579622,
+     "policy": 0.30060805450193584,
+     "restore": 6.583984941244125e-06,
+     "snapshot": 0.1637817919254303,
+     "temperature": 0.7085082612466067,
+     "update": 2.653525855159387
+    },
+    "rows": 20,
+    "seconds": 15.38358487514779,
+    "shadow": "24f5acaddde05196832805ecf806dcc6ca2b2c789b4d33bcfd8a93bc6edc8ae7",
+    "state": "4582afda097ab50943a2197e535ab1aacd5bdfd7d76905ced98f5c3c23034ab2",
+    "verify_seconds": 0.04268362489528954,
+    "warmup": 64
+   },
+   "split": {
+    "collect": {
+     "learning": 0.9872254317160696,
+     "warmup": 0.9743710195180029
+    },
+    "env": "humanoid-run",
+    "groups": {
+     "A-large-learning-0.003": 2.226828624960035,
+     "A-large-learning-0.01": 1.498308293055743,
+     "A-small-learning-0.003": 3.5281067497562617,
+     "A-small-learning-0.01": 1.5019217079970986,
+     "B-large-frozen-stock": 0.41938299988396466,
+     "B-large-learning-stock": 0.4730007080361247,
+     "B-small-frozen-stock": 0.7755548330023885,
+     "B-small-learning-stock": 0.49241583282127976,
+     "C-small-frozen-matched-pair": 1.8744282911065966,
+     "C-small-learning-matched-pair": 1.960038792109117
+    },
+    "update": {
+     "capped": 7.445450568804517,
+     "matched": 2.6739033844787627,
+     "stock": 0.624668292934075
+    }
+   }
+  },
+  "myo-key-turn": {
+   "run": {
+    "counts": {
+     "KL": 26928,
+     "assay": 2,
+     "collection": 3096,
+     "critic": 2,
+     "env": 3096,
+     "evaluation": 336,
+     "hash": 4,
+     "journal": 260,
+     "parent_save": 4,
+     "policy": 3096,
+     "restore": 20,
+     "snapshot": 288,
+     "temperature": 3168,
+     "update": 2640
+    },
+    "digest": "f55764fa3a223f0ed147af2b8ee005cc191b4d763ce4d2f103fe51297df0b0a2",
+    "env": "myo-key-turn",
+    "heldout": "8b969cf0f0560068f912b68897bfae9f68007ea5d8426d780404e21caece1786",
+    "phases": {
+     "KL": 7.628273748094216,
+     "assay": 1.1584335630759597,
+     "collection": 0.591969300294295,
+     "critic": 0.3570830828975886,
+     "env": 4.121268077287823,
+     "evaluation": 0.36800846131518483,
+     "hash": 0.004684207262471318,
+     "journal": 0.3823066351469606,
+     "parent_save": 0.10984508274123073,
+     "policy": 0.3396144974976778,
+     "restore": 7.498776540160179e-06,
+     "snapshot": 0.1670070430263877,
+     "temperature": 0.7552525247447193,
+     "update": 2.6553250264842063
+    },
+    "rows": 20,
+    "seconds": 18.679704875219613,
+    "shadow": "49afd0ac76880b7b8b33d09e3ed1e6e7ad940a571aeec765442f2a196770ea3f",
+    "state": "e67811dc7bca9e75b80f8a9b24854e927ac6a01b8b8fc2f8ea3eee83f212c8af",
+    "verify_seconds": 0.05700366594828665,
+    "warmup": 64
+   },
+   "split": {
+    "collect": {
+     "learning": 2.4974876835476607,
+     "warmup": 2.5535403792746365
+    },
+    "env": "myo-key-turn",
+    "groups": {
+     "A-large-learning-0.003": 2.488310458837077,
+     "A-large-learning-0.01": 1.7941974580753595,
+     "A-small-learning-0.003": 3.932633249089122,
+     "A-small-learning-0.01": 1.8034860419575125,
+     "B-large-frozen-stock": 0.6735163750126958,
+     "B-large-learning-stock": 0.7534609579015523,
+     "B-small-frozen-stock": 1.0156649590935558,
+     "B-small-learning-stock": 0.7566323759965599,
+     "C-small-frozen-matched-pair": 2.400799209019169,
+     "C-small-learning-matched-pair": 2.5349243339151144
+    },
+    "update": {
+     "capped": 7.618078991770744,
+     "matched": 2.7497612375300378,
+     "stock": 0.6692178396042436
+    }
+   }
+  }
+ },
+ "phase_with_warmup_cache": {
+  "dog-run": {
+   "run": {
+    "counts": {
+     "KL": 26520,
+     "assay": 2,
+     "collection": 1686,
+     "critic": 2,
+     "env": 1686,
+     "evaluation": 336,
+     "hash": 4,
+     "journal": 152,
+     "parent_save": 4,
+     "policy": 1686,
+     "restore": 20,
+     "snapshot": 158,
+     "temperature": 3120,
+     "update": 2600
+    },
+    "digest": "0dd06e821f1f5693af916d9a5fbe781e9b9ab68906809d15765f8a19dc741d6f",
+    "env": "dog-run",
+    "heldout": "14b32850d383870fd070e3b8fd77cf9719b27dee2d6fe4f505436f21713cb115",
+    "phases": {
+     "KL": 7.378820561105385,
+     "assay": 3.6517631399910897,
+     "collection": 0.3078007446601987,
+     "critic": 0.34477500012144446,
+     "env": 1.7284630783833563,
+     "evaluation": 0.3266321299597621,
+     "hash": 0.004604042042046785,
+     "journal": 0.2889780073892325,
+     "parent_save": 0.1100655416958034,
+     "policy": 0.20939076133072376,
+     "restore": 6.083864718675613e-06,
+     "snapshot": 0.09005878935568035,
+     "temperature": 0.7503950945101678,
+     "update": 2.413993900641799
+    },
+    "rows": 20,
+    "seconds": 17.648695749929175,
+    "shadow": "5733cd7be28fca7d92f77648c8c6a267f5a55a3fe3834f3b6df2b83c6577e1e4",
+    "state": "7a38c6c2487199fc55501c153a3fb8d0b90a72e0f19f99ca3cce6470ea20f830",
+    "verify_seconds": 0.12880183313973248,
+    "warmup": 64
+   },
+   "split": {
+    "collect": {
+     "learning": 1.9806604406330734,
+     "warmup": 0.26397983985953033
+    },
+    "env": "dog-run",
+    "groups": {
+     "A-large-learning-0.003": 2.393015458015725,
+     "A-large-learning-0.01": 1.7152634589001536,
+     "A-small-learning-0.003": 3.6206114580854774,
+     "A-small-learning-0.01": 1.7271224171854556,
+     "B-large-frozen-stock": 0.6461597080342472,
+     "B-large-learning-stock": 0.7039524170104414,
+     "B-small-frozen-stock": 0.9306419999338686,
+     "B-small-learning-stock": 0.69665841688402,
+     "C-small-frozen-matched-pair": 2.313701583771035,
+     "C-small-learning-matched-pair": 2.3873927500098944
+    },
+    "update": {
+     "capped": 7.222797113470733,
+     "matched": 2.683110378216952,
+     "stock": 0.6356187991332263
+    }
+   }
+  },
+  "humanoid-run": {
+   "run": {
+    "counts": {
+     "KL": 26520,
+     "assay": 2,
+     "collection": 1686,
+     "critic": 2,
+     "env": 1686,
+     "evaluation": 336,
+     "hash": 4,
+     "journal": 152,
+     "parent_save": 4,
+     "policy": 1686,
+     "restore": 20,
+     "snapshot": 158,
+     "temperature": 3120,
+     "update": 2600
+    },
+    "digest": "8a40331f52ffe27942a1992b72ecb9017948c882336538a30397945c1c39bf23",
+    "env": "humanoid-run",
+    "heldout": "57848ad105fa783b99500a6165a621171a7074dcce1aa96269ea409f0292af76",
+    "phases": {
+     "KL": 7.279832280939445,
+     "assay": 1.5865940395742655,
+     "collection": 0.30173806520178914,
+     "critic": 0.39475983288139105,
+     "env": 0.6324010924436152,
+     "evaluation": 0.3538337058853358,
+     "hash": 0.004506375174969435,
+     "journal": 0.24591712467372417,
+     "parent_save": 0.10958695807494223,
+     "policy": 0.20168309938162565,
+     "restore": 5.336711183190346e-06,
+     "snapshot": 0.08938508504070342,
+     "temperature": 0.6705526611767709,
+     "update": 2.573664215626195
+    },
+    "rows": 20,
+    "seconds": 14.484664709074423,
+    "shadow": "24f5acaddde05196832805ecf806dcc6ca2b2c789b4d33bcfd8a93bc6edc8ae7",
+    "state": "4582afda097ab50943a2197e535ab1aacd5bdfd7d76905ced98f5c3c23034ab2",
+    "verify_seconds": 0.09633908281102777,
+    "warmup": 64
+   },
+   "split": {
+    "collect": {
+     "learning": 0.9693841645494103,
+     "warmup": 0.16546942410059273
+    },
+    "env": "humanoid-run",
+    "groups": {
+     "A-large-learning-0.003": 2.1103269171435386,
+     "A-large-learning-0.01": 1.4074229588732123,
+     "A-small-learning-0.003": 3.4485420829150826,
+     "A-small-learning-0.01": 1.4202332918066531,
+     "B-large-frozen-stock": 0.3891056668944657,
+     "B-large-learning-stock": 0.42566095828078687,
+     "B-small-frozen-stock": 0.6970677920617163,
+     "B-small-learning-stock": 0.42162545886822045,
+     "C-small-frozen-matched-pair": 1.764861290808767,
+     "C-small-learning-matched-pair": 1.84071791684255
+    },
+    "update": {
+     "capped": 7.249199152458459,
+     "matched": 2.6645413388032466,
+     "stock": 0.6087708529084921
+    }
+   }
+  },
+  "myo-key-turn": {
+   "run": {
+    "counts": {
+     "KL": 26928,
+     "assay": 2,
+     "collection": 1710,
+     "critic": 2,
+     "env": 1710,
+     "evaluation": 336,
+     "hash": 4,
+     "journal": 152,
+     "parent_save": 4,
+     "policy": 1710,
+     "restore": 20,
+     "snapshot": 158,
+     "temperature": 3168,
+     "update": 2640
+    },
+    "digest": "f55764fa3a223f0ed147af2b8ee005cc191b4d763ce4d2f103fe51297df0b0a2",
+    "env": "myo-key-turn",
+    "heldout": "8b969cf0f0560068f912b68897bfae9f68007ea5d8426d780404e21caece1786",
+    "phases": {
+     "KL": 7.444884977070615,
+     "assay": 1.4932545979972929,
+     "collection": 0.3214917187578976,
+     "critic": 0.35332637489773333,
+     "env": 2.2166581556666642,
+     "evaluation": 0.34736711578443646,
+     "hash": 0.0043900408782064915,
+     "journal": 0.2394235311076045,
+     "parent_save": 0.10804479103535414,
+     "policy": 0.20814781403169036,
+     "restore": 8.042668923735619e-06,
+     "snapshot": 0.0848189985845238,
+     "temperature": 0.679711481789127,
+     "update": 2.4965118574909866
+    },
+    "rows": 20,
+    "seconds": 16.044512416934595,
+    "shadow": "49afd0ac76880b7b8b33d09e3ed1e6e7ad940a571aeec765442f2a196770ea3f",
+    "state": "e67811dc7bca9e75b80f8a9b24854e927ac6a01b8b8fc2f8ea3eee83f212c8af",
+    "verify_seconds": 0.0486695000436157,
+    "warmup": 64
+   },
+   "split": {
+    "collect": {
+     "learning": 2.424825533758849,
+     "warmup": 0.3204887630417943
+    },
+    "env": "myo-key-turn",
+    "groups": {
+     "A-large-learning-0.003": 2.3084720408078283,
+     "A-large-learning-0.01": 1.5574794171843678,
+     "A-small-learning-0.003": 3.639984626090154,
+     "A-small-learning-0.01": 1.577777792001143,
+     "B-large-frozen-stock": 0.48140962584875524,
+     "B-large-learning-stock": 0.5344224169384688,
+     "B-small-frozen-stock": 0.8214964580256492,
+     "B-small-learning-stock": 0.5397588331252337,
+     "C-small-frozen-matched-pair": 1.994778417982161,
+     "C-small-learning-matched-pair": 2.062327832914889
+    },
+    "update": {
+     "capped": 7.2770417428109795,
+     "matched": 2.6956728054210544,
+     "stock": 0.6467310085427016
+    }
+   }
+  }
+ },
+ "scope": "CPU only (Apple M-series laptop), JAX 0.4.34, NumPy 1.26.4, MuJoCo 3.6.0; real simulators, width-8 actor fixture, two assay positions (protocol v1 in the profiler, per-assay work is protocol-independent). Horizon 256 raw steps, replay minimum 64 transitions (realistic 1:2 warmup-to-branch ratio), branch replay max 4096. One trial per cell. Not GPU measurements.",
+ "shard_balance": {
+  "dog_minutes": [
+   84.9,
+   77.4,
+   98.1,
+   79.8,
+   16.2,
+   16.5,
+   28.8,
+   31.0,
+   112.5,
+   110.3
+  ],
+  "humanoid_minutes_invalid_kl_era": [
+   18.3,
+   18.2,
+   31.6,
+   32.0,
+   13.2,
+   13.5,
+   25.9,
+   26.6,
+   42.8,
+   41.4
+  ],
+  "source": "historical production first-to-last segment minutes per group, dff6d89b, seed 1, both regimes, checkpoints 1-2 (round 3 receipts); key matched groups unmeasured, scaled from dog by A ratio (estimate)",
+  "speedup_bound_new": {
+   "2": {
+    "dog": 1.98,
+    "humanoid": 1.98,
+    "key": 1.98
+   },
+   "3": {
+    "dog": 2.93,
+    "humanoid": 2.94,
+    "key": 2.93
+   },
+   "4": {
+    "dog": 3.43,
+    "humanoid": 3.79,
+    "key": 3.48
+   }
+  },
+  "speedup_bound_old": {
+   "2_round_robin_dog": 1.93,
+   "3_round_robin_dog": 2.16,
+   "4": {
+    "dog": 3.37,
+    "humanoid": 3.42,
+    "key": 3.4
+   }
+  }
+ },
+ "single_groups_only": {
+  "myo-key-turn": {
+   "KL": 5.146,
+   "collect": {
+    "learning": 1.611,
+    "warmup": 0.305
+   },
+   "critic": 0.419,
+   "groups": {
+    "A-large-learning-0.003": 2.256,
+    "A-large-learning-0.01": 1.556,
+    "A-small-learning-0.003": 3.66,
+    "A-small-learning-0.01": 1.564,
+    "B-large-frozen-stock": 0.477,
+    "B-large-learning-stock": 0.531,
+    "B-small-frozen-stock": 0.798,
+    "B-small-learning-stock": 0.534
+   },
+   "update": {
+    "capped": 7.317,
+    "stock": 0.63
+   }
+  },
+  "myo-pen-twirl": {
+   "KL": 5.493,
+   "collect": {
+    "learning": 1.059,
+    "warmup": 0.207
+   },
+   "critic": 0.424,
+   "groups": {
+    "A-large-learning-0.003": 2.301,
+    "A-large-learning-0.01": 1.578,
+    "A-small-learning-0.003": 3.6,
+    "A-small-learning-0.01": 1.576,
+    "B-large-frozen-stock": 0.427,
+    "B-large-learning-stock": 0.465,
+    "B-small-frozen-stock": 0.723,
+    "B-small-learning-stock": 0.467
+   },
+   "update": {
+    "capped": 7.733,
+    "stock": 0.679
+   }
+  }
+ },
+ "single_groups_only_note": "myo-pen-twirl: every horizon tried (128, 160, 200, 256) stopped in a matched pair with 'diverged at horizon'; the rows below ran only the eight single-branch groups."
+}
