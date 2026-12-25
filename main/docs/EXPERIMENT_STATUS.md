@@ -1,5 +1,14 @@
 # Exp1/Exp2 scientific and validation status
 
+## Current state of all studies (25 December 2026)
+
+- **Experiment 1:** runs recorded; analysis preliminary and not verified.
+- **Experiment 2 (official, commit `954b51e`):** dog-run and humanoid-run complete; myo-key-turn partial and
+  myo-pen-twirl waiting on queued Delta jobs (local agent's read-only check).
+- **Experiment 3 Pilot 3 (go/no-go):** on branch `exp3-mechanism-pilots`, to be run on NRP. CPU tests pass; no
+  parent states copied, no job submitted, no result. Each submission needs the owner's approval.
+- **Application study:** code on `application-study`; runs not complete, no result.
+
 ## Application study: not started (22 December 2026)
 
 This is separate from Exp1-Exp3 below, and none of their gates change. The code exists and passed CPU checks with toy
