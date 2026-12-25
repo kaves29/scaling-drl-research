@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from experiments import online_exp2
+from experiments.exp12 import exp3_pilot3_critic as split
 from experiments.exp12 import exp3_pilot3_load as load
 from experiments.exp12.state import latest_state_dir
 from tests.exp12_helpers import patch_wandb
@@ -190,3 +191,66 @@ def test_load_rejects_wrong_or_partial_state(damaged, damage, message):
     damage(root, state)
     with pytest.raises(ValueError, match=message):
         load.load_parent(root, commit)
+
+
+def quadratic(slope, curvature):
+    return lambda obs, a: (a @ slope) - 0.5 * ((a**2) @ curvature)
+
+
+def test_mixing_a_critic_with_itself_returns_the_critic(saved):
+    parent = load.load_parent(saved[0], saved[1].source_commit)
+    q = split.critic_q(parent.critics["large"])
+    obs = jnp.asarray(parent.normalize(parent.replay_observations[:32]), jnp.float32)
+    mean, std = split.policy(parent.actor, obs)
+    g = split.smoothed_slope(q, obs, mean, std, jax.random.PRNGKey(0))
+    a = jnp.tanh(mean + std)
+    np.testing.assert_allclose(
+        split.mixed_q(q, q, obs, a, jnp.tanh(mean), g, g), q(obs, a), atol=1e-5
+    )
+
+
+def test_mix_takes_slope_from_line_and_curvature_from_brakes():
+    line = quadratic(jnp.array([1.0, -2.0]), jnp.array([0.5, 0.5]))
+    brakes = quadratic(jnp.array([3.0, 0.0]), jnp.array([4.0, 8.0]))
+    obs = jnp.zeros((1, 3))
+    mean, std = jnp.array([[0.2, -0.1]]), jnp.full((1, 2), 0.1)
+    key = jax.random.PRNGKey(1)
+    slopes = [split.smoothed_slope(q, obs, mean, std, key) for q in (line, brakes)]
+
+    def mix(a):
+        return split.mixed_q(line, brakes, obs, a[None], jnp.tanh(mean), *slopes)[0]
+
+    smoothed = split.smoothed_slope(
+        lambda o, a: split.mixed_q(line, brakes, o, a, jnp.tanh(mean), *slopes),
+        obs,
+        mean,
+        std,
+        key,
+    )
+    np.testing.assert_allclose(smoothed, slopes[0], atol=1e-5)
+    curvature = jax.hessian(mix)(jnp.tanh(mean)[0])
+    np.testing.assert_allclose(curvature, -np.diag([4.0, 8.0]), atol=1e-5)
+
+
+def test_smoothed_slope_averages_over_the_actors_own_actions():
+    # a kinked critic: slope 1 below zero, 0 above; a point derivative sees only one side
+    kinked = lambda obs, a: jnp.minimum(a, 0.0).sum(-1)
+    g = split.smoothed_slope(
+        kinked, jnp.zeros((1, 3)), jnp.zeros((1, 1)), jnp.ones((1, 1)), jax.random.PRNGKey(0), 4096
+    )
+    np.testing.assert_allclose(g, 0.5, atol=0.03)
+
+
+def test_squashed_action_matches_the_agents_distribution(saved):
+    parent = load.load_parent(saved[0], saved[1].source_commit)
+    obs = jnp.asarray(parent.normalize(parent.replay_observations[:8]), jnp.float32)
+    for noise in (0.5, 1.0, 1.25):
+        dist = parent.actor(observations=obs, temperature=noise)
+        key = jax.random.PRNGKey(4)
+        expected = dist.sample(seed=key)
+        mean, std = split.policy(parent.actor, obs)
+        eps = (dist.distribution.sample(seed=key) - mean) / (noise * std)
+        action, log_prob = split.squash(mean, noise * std, eps)
+        np.testing.assert_allclose(action, expected, atol=1e-5)
+        np.testing.assert_allclose(log_prob, dist.log_prob(expected), rtol=1e-3)
+        assert np.all(np.abs(action) <= 1)
