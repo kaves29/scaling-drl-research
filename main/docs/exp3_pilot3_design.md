@@ -55,7 +55,7 @@ Limits to know:
 For each parent, keep its actor and temperature fixed.
 
 1. Save 800 start states from the parent's own episodes, spread over the episode.
-2. From each, run the actor at 0.5×, 1× and 1.25× its normal noise. Use paired random numbers and 460 decisions. The episode time limit must be lifted in this probe. With discount 0.99, about 1% of the value is cut off.
+2. From each, run the actor at 0.5×, 1× and 1.25× its normal noise. Use paired random numbers and 460 decisions. The episode time limit must be lifted in this probe. The discount is the critic's training discount: 0.99 for dog-run and humanoid-run, 0.95 for the two hand tasks (owner, 2026-12-25). Less than 1% of the value is cut off.
 3. **Real gain from halving noise** = discounted return at 0.5× minus return at 1×, including the entropy reward.
 4. **Critic's claimed gain** = the critic's average advantage of 0.5× noise over 1× noise, on the states visited by the 0.5× runs. Use 64 sampled actions per state.
 

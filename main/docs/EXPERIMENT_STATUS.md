@@ -11,8 +11,8 @@ commit. `python -m experiments.exp12.exp3_pilot3_gates --results DIR --stage 1` 
 the interim reading (never a GO); `--stage final` needs all 24 parents.
 Engineering evidence is CPU only: tests, and full-size states written by the Exp2 code
 at `954b51e`. A real cluster state, GPU memory and GPU time are not yet checked. The
-two hand tasks were trained at discount 0.95, the plan says 0.99; Test A refuses them
-until the owner decides (`--approved-discounts`). No job has been submitted.
+two hand tasks are tested at their training discount, 0.95 (owner, 2026-12-25);
+dog-run and humanoid-run at 0.99. No job has been submitted.
 
 ## Experiment 3 mechanism pilots (24 November 2026)
 

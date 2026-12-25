@@ -586,10 +586,23 @@ def test_unclear_gain_doubles_the_starts_once(parent):
     assert (result["starts"], result["clear"]) == (8, True)
 
 
-def test_critic_trained_at_another_discount_needs_approval(parent):
-    other = dataclasses.replace(parent, gamma=0.95)
+@pytest.mark.parametrize(
+    "environment, wrong", [("humanoid-run", 0.95), ("myo-key-turn", 0.99)]
+)
+def test_critic_at_another_discount_is_refused(parent, environment, wrong):
+    identity = {**parent.identity, "environment": environment}
+    other = dataclasses.replace(parent, identity=identity, gamma=wrong)
     with pytest.raises(ValueError, match="discount"):
         pilot.test_a(other, 1, SMALL)
+
+
+def test_each_environment_has_its_training_discount():
+    assert pilot.DISCOUNTS == {
+        "dog-run": 0.99,
+        "humanoid-run": 0.99,
+        "myo-key-turn": 0.95,
+        "myo-pen-twirl": 0.95,
+    }
 
 
 SPREAD = {"small": 1.0, "large": 3.0}

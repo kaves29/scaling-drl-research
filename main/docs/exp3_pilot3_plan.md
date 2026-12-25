@@ -15,7 +15,7 @@
 - Saved Experiment 2 files are read-only.
 - No change to optimizer, precision, batch size or SAC losses. No new dependency.
 - Environments: dog-run, humanoid-run, myo-key-turn, myo-pen-twirl. Seeds 3, 4, 5. Reference small and large. 24 parents.
-- Test A: noise 0.5x, 1x, 1.25x; 800 start states; 460 decisions, episode time limit lifted; discount 0.99; 64 actions per state for the critic.
+- Test A: noise 0.5x, 1x, 1.25x; 800 start states; 460 decisions, episode time limit lifted; discount 0.99 (dog-run, humanoid-run) and 0.95 (the two hand tasks), each critic's training discount (owner, 2026-12-25); 64 actions per state for the critic.
 - Test B: arms 0-5; 2,000 actor updates; saved at 200, 500, 1,000, 2,000; main point 1,000; 40 evaluation episodes, noisy and mean action.
 - Thresholds are frozen before any result is read.
 

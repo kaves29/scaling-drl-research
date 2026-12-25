@@ -35,7 +35,13 @@ from scale_rl.agents.sac.sac_update import update_actor
 from utils.atomic_io import atomic_write_bytes, atomic_write_text
 
 NOISES = (0.5, 1.0, 1.25)
-APPROVED_DISCOUNTS = (0.99,)
+# The critics' training discount (episode-length rule), approved by the owner.
+DISCOUNTS = {
+    "dog-run": 0.99,
+    "humanoid-run": 0.99,
+    "myo-key-turn": 0.95,
+    "myo-pen-twirl": 0.95,
+}
 CLAIM_CHUNK = 128
 # arm: (critic supplying the line, critic supplying the brakes); arm 0 is the parent.
 ARMS = {
@@ -300,12 +306,13 @@ def _noise_batch(parent, pool, episodes, budget):
     }
 
 
-def test_a(parent, workers, budget=Budget(), approved_discounts=APPROVED_DISCOUNTS):
+def test_a(parent, workers, budget=Budget()):
     """Real and claimed soft-return gain of changing the parent's action noise."""
-    if parent.gamma not in approved_discounts:
+    expected = DISCOUNTS[parent.identity["environment"]]
+    if parent.gamma != expected:
         raise ValueError(
-            f"critics were trained at discount {parent.gamma}, the plan approves "
-            f"{approved_discounts}: the owner must decide which discount to use"
+            f"critics were trained at discount {parent.gamma}, "
+            f"the plan says {expected}"
         )
     batches = []
     with SimPool(
@@ -580,9 +587,6 @@ def main(arguments=None, budget=Budget()):
     parser.add_argument("--exp2-commit", required=True)
     parser.add_argument("--results", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=len(os.sched_getaffinity(0)))
-    parser.add_argument(
-        "--approved-discounts", type=float, nargs="+", default=APPROVED_DISCOUNTS
-    )
     args = parser.parse_args(arguments)
     out = args.results / args.run_dir.name
     source = {"pilot_commit": code_commit(), "exp2_commit": args.exp2_commit}
@@ -618,7 +622,7 @@ def main(arguments=None, budget=Budget()):
     if args.stage == "screen":
         result = screen(parent, args.workers, budget)
     elif args.stage == "a":
-        result = test_a(parent, args.workers, budget, args.approved_discounts)
+        result = test_a(parent, args.workers, budget)
     else:
         result, actors = test_b(parent, noise["result"]["spread"], args.workers, budget)
         params = {
