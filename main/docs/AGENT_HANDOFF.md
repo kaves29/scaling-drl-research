@@ -1,5 +1,102 @@
 # Shared agent handoff
 
+## Revised online Exp2 implementation (11 November 2026)
+
+The active `codex/exp2-online-prototype-20261107` implementation now connects the approved twenty-run, fifteen-checkpoint design to four sequential frozen/learning small/large branches, actual raw-step budgets, branch-local source SAC and durable restart. See [the implementation report](exp2_implementation_report.md) for validation receipts, source identities, complete Kaggle notebook/qualification commands and execution limitations. This supersedes the older frozen-only pilot description below. CPU tests are engineering evidence; actual Kaggle full-horizon/full-assay concurrency, online W&B and scientific full-budget execution remain unqualified. No Kaggle or Delta job was launched by this implementation task.
+
+## Online reference-policy Exp2 pilot revision (10 November 2026)
+
+The active `codex/exp2-online-prototype-20261107` checkout has an opt-in pilot candidate under `online_exp2_pilot_reference_small.yaml` and `online_exp2_pilot_reference_large.yaml`. It adds two reference regimes and 10,000-interaction actor-only checkpoint branches, with independent branch observations, matched evaluations, durable branch restart, and per-update reference-policy snapshots for shadow targets. See [the active pilot implementation notes](online_exp2_prototype.md) and [owner specification](online_exp2_revision_spec_20261110.md). Current CPU fixture and short DMC checks are engineering evidence only. Full-size GPU qualification, scientific task/seed/budget/checkpoint/evaluation choices and resource measurement remain open; do not launch a production campaign from this status entry.
+
+## Online reference-policy Exp2 prototype (7 November 2026)
+
+An isolated `codex/exp2-online-prototype-20261107` branch based on the selected official Exp1 source `22e1666f0ff680699b06ded1ce70ec0962f9c103` adds a CPU-only, opt-in online reference-agent/shadow-critic prototype. See [online_exp2_prototype.md](online_exp2_prototype.md) for its symbol map, outputs and unresolved scientific settings. It is separate from the historical injection protocol and the immutable-replay PR26 proposal. No production GPU launch, Exp1 job change or method freeze follows from this branch. Resolve its final commit and test results from Git and the task handoff.
+
+## Official Exp1 reconciliation candidate — 3 November 2026
+
+Owner selected legacy tasks without both HumanoidBench environments: eleven
+remaining environments, ten seeds and three critic sizes (330 parents), ten sine
+targets, 2,000 updates, 50 checks. Legacy swimmer/hopper budgets are retained.
+See [source and validation map](exp1_official_integration_20261103.md).
+Separate branch `codex/exp1-official-integration-20261103` builds from owner-selected
+PR21 `38e5abb7325a949e23440d6197b5d7d9ecd57c43`, not an overwrite of the approved
+integration ref. New official profile, population, diagnostics/W&B and certifier
+are connected; legacy/Exp2 paths remain explicit. This candidate is for review,
+not a source promotion or permission to run GPU jobs. Do not merge PR23 twice.
+
+
+## Owner-directed CPU review (28–29 October 2026)
+
+Separate successor `codex/exp20-owner-decisions-cpu-20261028` preserves PR20 c931 and integration844. Owner selected PR20’s combined route; do not apply PR19 twice. The only runtime addition is signed per-m raw plasticity-loss reporting; methodology/config/probe/trigger/training/pilots remain unchanged relative to c931.
+
+See the [single consolidated review](exp20_owner_cpu_review_20261028.md) and [recorded answers](exp2_owner_review_decisions_20261028.md). Implementation `03aa0b0b6179db01fb1bda8a7315d64f38006207`:654 unique CPU tests/74 modules,74 mutation checks,65 legacy simulator restoration cells; exact final-head source/receipts are external under `/workspace/artifacts/exp20-owner-cpu-20261028/`. Legacy13-task/195-config coverage is engineering compatibility, not restoration of the official scope.
+
+The four-task/96-parent ten-sine historical source is distinct from PR20’s canonical five-sine protocol. All96 retained identities/configs verify;32 medium/large Myo histories contain eligible detector sequences, none observed in32 DMC histories (four DMC histories partial). These are not certified disk forks or null false-positive estimates. Missing5/100 raw calibration rows remain unavailable. No m was frozen, no scientific/GPU qualification claimed and no campaign or job execution performed. Official Exp3 method/capture decisions remain unspecified; the deadline covers all three official experiments. GO for review; NO-GO for production. The sections below retain historical snapshots and do not grant current authorization.
+
+
+## Method C source integration candidate (28 October 2026)
+
+Separate review branch: `codex/exp2-method-c-integration-candidate-20261028`,
+from approved integration844. Exact Method C producer/config and (aa)/(ab)
+amendments are combined with PR19's admission/certifier fixes; see the
+[current integration report](exp2_method_c_integration_20261028.md) and
+[per-file source map](exp2_method_c_integration_sources.json).
+
+Implementation `a3d7efa151ce276191851bda040e979086d0592e` passes 650 unique CPU tests /73 modules,
+74 mutation checks and65 simulator restoration cells. Final tested successor
+SHA and focused results are in the external final validation receipt.
+
+Separate draft review PR: https://github.com/kaves29/scaling-drl-research/pull/20
+
+Current candidate defaults: five paired rounds,2,000 continuous AdamW updates
+per target, first/next1,000 streams unchanged; no selected m or scientific
+forced trigger. Approved Method C runtime matches main087 except PR19's
+stricter source admission. This is GO for review, NO-GO for production.
+Natural same-source evidence, owner-frozen m, CUDA/resource qualification and
+launch-tool review/approval remain separate. No GPU jobs, training campaign,
+production source promotion or active-pilot changes occurred. PR19 remains
+draft at5482b2a; integration remains844e3c0.
+
+The sections below are retained historical source/status snapshots. Their
+1,000-step integration settings describe844, not this candidate's defaults.
+
+## PR #19 Method C certifier follow-up (28 October 2026)
+
+The stale `(5,1000)` curve checks are corrected at implementation checkpoint
+`dbf9eb85ab25fedf67f2e560b5f118831fa696c6`: expected length is bound to the
+canonical frozen configuration, so Method C requires exactly2,000 entries per
+round. Producer, streams, continuous AdamW state, scoring and triggers are unchanged.
+[Follow-up report](exp2_method_c_certifier_20261028.md) traces the active offline
+Exp2 publication path and records80 PR CPU tests,75 on an isolated approved
+Method C source with the same patch,74 mutation checks and65 simulator cells.
+The independent Method C CPU checkout is `aff6b72282582c3ebee4e957d4557613003d5d09`;
+it is not an integration merge or GPU qualification. PR19 remains draft:
+https://github.com/kaves29/scaling-drl-research/pull/19.
+
+Approved integration still lacks the Method C producer/config/amendment promotion.
+Natural same-source evidence, owner-frozen m and GPU/resource/launch gates remain
+blocked. Older readiness sections below retain their original source snapshots.
+No training campaign, job, pilot, m or scientific setting was changed.
+
+## Exp2 implementation/readiness review (28 October 2026)
+
+Codex's isolated `codex/exp2-readiness-review-20261028` starts from approved
+integration `844e3c0cc24998b25c3d1e667bcbfe056b1b336c`. Implementation checkpoint
+`ee5e3d3398117197cfaab9efc657c830623ac698` adds only an Exp2 arm startup
+source-admission guard and eight regressions; scientific/Exp1/pilot files are unchanged.
+See [source-bound readiness review](exp2_readiness_20261028.md) for full CPU
+receipts, version comparison, blockers and the December1/December5 dependency plan.
+
+Production Exp2 remains **NO-GO**. Approved integration retains the legacy
+five-round/1,000-step protocol; published main087 records approved Method C
+(aa)/(ab), but its shared certifier still requires 1,000-step curves. A CPU array
+fixture reproduced that compatibility defect. Neither the unintegrated Exp96
+successor/PR2 nor alternative PR18 supplies a current Exp2 certificate. No m was
+chosen, no source branch promoted, and no GPU/job/preflight/submission was run.
+Natural source-bound evidence, owner-frozen m, correct versioned integration and
+actual CUDA/resource qualification remain separate gates. Historical status below
+retains its original scope; do not infer live jobs from it.
+
 ## Conditional Exp1/Exp2 launch approval (13 October 2026)
 
 Owner-selected amendment (ab) is implemented on the isolated
@@ -328,3 +425,36 @@ under the existing 300-second internal timeout/seven-minute Slurm allocation;
 changing staging or budgets requires owner approval. No current CPU result grants
 production-launch authorization. Historical Angle/Modal and delta-fixes branches
 remain untouched pending individual investigation.
+
+## Four-GPU size-specific planning — 4 November 2026
+
+PR25 follow-up adds optional three-list output only, preserving all runtime/config
+settings. See [allocation assessment](exp1_allocation_planning_20261104.md):
+78/78/86 remaining; requested10/6/3 processes per GPU and10/18/48-hour caps are
+unverified. Historical regular-probe median elapsed times5.315/13.301/18.591 h
+and six-run device-wide memory samples do not qualify the proposed layouts.
+No allocation or training launched; seed IDs and historical artifact admission
+remain pending. Evidence is outside Git in exp1-allocation-planning-20261104.
+
+### Raw-clock recheck and revised allocation reference
+
+All88 completed raw histories agree with elapsed-runtime medians; large median
+first-to-last timestamp span18.5900h, largest adjacent gap939s. No long queue
+pause is hidden in that value. Forty-four run intervals overlap on gpuc05;
+elapsed time is not exclusive GPU compute. PR25's optional architecture output
+now includes a conditional reference: observed maxima+20% assumption, rounded to
+7/17/24h per run; proposed10/6/3 processes per GPU on four GPUs yield14h,
+2×34h,4×48h allocations. Reference ceiling1,096GPUh, not qualified throughput.
+No scientific/source promotion or Slurm changes. Recheck evidence and final
+source receipt: `/workspace/artifacts/exp1-runtime-recheck-20261104/`.
+
+### Owner launch handoff — 4 November 2026
+
+Owner froze seeds1–10 including development-exposed9; keep11 environments.
+Latest layout4GPU small→4GPU medium plus8GPU large stream; reference14h,
+2×34h,2×48h allocations, peak12 GPUs, overlap96h before queues/unmeasured slowdown.
+W&B project echocritic_official_exp1 already exists (103 records). The generator
+now records4/4/8 GPU counts and stream ordering. Delta must implement launcher,
+feasible CPU binding and recovery on the exact recorded source; no Cloud Slurm
+execution occurred. Preserve archived/historical run IDs and separate cohort
+selection from deletion. See main/docs/exp1_delta_launch_handoff_20261104.md.
