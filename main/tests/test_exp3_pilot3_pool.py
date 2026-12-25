@@ -315,3 +315,53 @@ def test_status_lists_every_task_and_starts_nothing(study):
     code, output = study.run("--status")
     assert (code, study.trace()) == (0, [])
     assert f"{FIRST} screen: running" in output
+
+
+@pytest.mark.parametrize("gpu", [True, False])
+def test_launcher_runs_the_pool_and_frees_tasks_when_time_runs_out(study, gpu):
+    launcher = MAIN / "infra" / "delta" / "exp3_pilot3.sbatch"
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(study.root)]
+    study.knobs["seconds"]["default"] = 60
+    (study.root / "main" / "knobs.json").write_text(json.dumps(study.knobs))
+    for command in (["init", "-q"], ["add", "main"], ["commit", "-qm", "x"]):
+        subprocess.run([*git, *command], check=True)
+    sha = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+    tools = study.root / "tools"
+    tools.mkdir()
+    (tools / "nvidia-smi").write_text(
+        "#!/bin/bash\n" + ("echo 50\n" if gpu else "exit 9\n")
+    )
+    (tools / "nvidia-smi").chmod(0o755)
+    arguments = [study.root, sys.executable, study.root / "exp2", study.results]
+    environment = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"}
+    launch = lambda commit, *tests: subprocess.Popen(
+        [
+            "bash",
+            launcher,
+            *arguments,
+            commit,
+            "exp2",
+            "--stage",
+            "1",
+            "--parents",
+            FIRST,
+            *tests,
+        ],
+        env=environment,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    refused = launch("0" * 40)
+    assert "Unexpected" in refused.communicate(timeout=20)[0]
+    assert refused.returncode == 2
+    if not gpu:  # critics must never fall back to the CPU unnoticed
+        everything = launch(sha)
+        assert "needs a GPU" in everything.communicate(timeout=20)[0]
+        assert everything.returncode == 2 and study.trace() == []
+    job = launch(sha, "--tests", "screen")
+    study.wait_for(1)
+    job.send_signal(signal.SIGTERM)  # Slurm's warning reaches the batch process
+    job.communicate(timeout=20)
+    assert (study.results / "claims" / f"{FIRST}.screen" / "1.stopped").exists()
+    assert (study.results / "logs" / "gpu_local.csv").exists() == gpu

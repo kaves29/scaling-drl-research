@@ -975,3 +975,26 @@ def test_made_up_parent_runs_end_to_end_into_the_gate_reader(command, monkeypatc
     assert gates.read_rows(out.parent, ("dog-run",)) == []
     with pytest.raises(ValueError, match="12 parents"):
         gates.stage1(rows)
+
+
+def test_overlapping_gpu_and_simulator_work_changes_no_result(parent):
+    """Waiting for every critic result before the next step gives the same numbers."""
+    fast_a = pilot.test_a(parent, 1, SMALL)
+    fast_b, fast_actors = pilot.test_b(parent, SPREAD, 1, SMALL)
+    batch, train = pilot._noise_batch, pilot.train_arms
+
+    def finished_batch(*args):
+        values = batch(*args)()
+        return lambda: values
+
+    def finished_training(*args):
+        return jax.block_until_ready(train(*args))
+
+    with (
+        patch.object(pilot, "_noise_batch", finished_batch),
+        patch.object(pilot, "train_arms", finished_training),
+    ):
+        assert pilot.test_a(parent, 1, SMALL) == fast_a
+        slow_b, slow_actors = pilot.test_b(parent, SPREAD, 1, SMALL)
+    assert slow_b == fast_b
+    jax.tree.map(np.testing.assert_array_equal, slow_actors, fast_actors)

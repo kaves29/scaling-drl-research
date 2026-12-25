@@ -213,7 +213,11 @@ def clustered(values):
 
 
 def _noise_batch(parent, pool, episodes, budget):
-    """Per-start real and claimed gains for a batch of the parent's own episodes."""
+    """Roll out a batch of the parent's own episodes and queue the critic work.
+
+    The returned function waits for the critics and gives per-start real and claimed
+    gains, so that the next batch can use the simulators in the meantime.
+    """
     env, seed = parent.identity["environment"], parent.identity["seed"]
     seeds = [_seed("exp3-pilot3-a", env, seed, episode) for episode in episodes]
     width = 1 + len(NOISES)
@@ -271,39 +275,46 @@ def _noise_batch(parent, pool, episodes, budget):
         del run["obs"]
         rounds.append((run, claims))
 
-    rows = []
-    for run, claims in rounds:
-        parts = soft_return(
-            run["rewards"],
-            run["log_probs"],
-            run["alive"],
-            parent.alpha,
-            parent.gamma,
-            parent.reward_scale,
-        )
-        row = {}
-        for column, noise in enumerate(NOISES):
-            if noise == 1.0:
-                continue
-            alive = run["alive"][:, :, column]
-            unpack = lambda x: np.asarray(x).ravel()[: alive.size].reshape(alive.shape)
-            gains, entropy, spreads = jax.tree.map(unpack, claims[noise])
-            part = lambda x: discounted(x, alive, parent.gamma)
-            reward, bonus = (p[:, column] - p[:, NOISES.index(1.0)] for p in parts)
-            row[noise] = {
-                "real": reward + bonus,
-                "real_entropy_part": bonus,
-                "claimed_entropy_part": part(entropy),
-                **{name: part(gains[name] + entropy) for name in gains},
-                **{f"spread_{k}": v.sum(0, where=alive) for k, v in spreads.items()},
-                "states": alive.sum(0),
-            }
-        rows.append(row)
-    # One array per quantity, shaped (episode, start).
-    return {
-        noise: {k: np.stack([r[noise][k] for r in rows], 1) for k in rows[0][noise]}
-        for noise in rows[0]
-    }
+    def finish():
+        rows = []
+        for run, claims in rounds:
+            parts = soft_return(
+                run["rewards"],
+                run["log_probs"],
+                run["alive"],
+                parent.alpha,
+                parent.gamma,
+                parent.reward_scale,
+            )
+            row = {}
+            for column, noise in enumerate(NOISES):
+                if noise == 1.0:
+                    continue
+                alive = run["alive"][:, :, column]
+                unpack = (
+                    lambda x: np.asarray(x).ravel()[: alive.size].reshape(alive.shape)
+                )
+                gains, entropy, spreads = jax.tree.map(unpack, claims[noise])
+                part = lambda x: discounted(x, alive, parent.gamma)
+                reward, bonus = (p[:, column] - p[:, NOISES.index(1.0)] for p in parts)
+                row[noise] = {
+                    "real": reward + bonus,
+                    "real_entropy_part": bonus,
+                    "claimed_entropy_part": part(entropy),
+                    **{name: part(gains[name] + entropy) for name in gains},
+                    **{
+                        f"spread_{k}": v.sum(0, where=alive) for k, v in spreads.items()
+                    },
+                    "states": alive.sum(0),
+                }
+            rows.append(row)
+        # One array per quantity, shaped (episode, start).
+        return {
+            noise: {k: np.stack([r[noise][k] for r in rows], 1) for k in rows[0][noise]}
+            for noise in rows[0]
+        }
+
+    return finish
 
 
 def test_a(parent, workers, budget=Budget()):
@@ -324,9 +335,11 @@ def test_a(parent, workers, budget=Budget()):
     ) as pool:
         for attempt in (1, 2):  # an unclear real gain doubles the starts once
             first = (attempt - 1) * budget.episodes
+            queued = []
             for start in range(first, first + budget.episodes, budget.batch_episodes):
                 episodes = range(start, start + budget.batch_episodes)
-                batches.append(_noise_batch(parent, pool, episodes, budget))
+                queued.append(_noise_batch(parent, pool, episodes, budget))
+            batches += [finish() for finish in queued]
             data = {
                 noise: {
                     k: np.concatenate([b[noise][k] for b in batches])
@@ -431,7 +444,11 @@ def temperatures(parent, spread):
 
 
 def train_arms(parent, spread, budget=Budget()):
-    """Actors of every arm at each save point, and the critics' mean slope sizes."""
+    """Actors of every arm at each save point, and the critics' slope sizes.
+
+    The updates are only queued: the actors of an early save point can be evaluated
+    while the GPU still works on the later ones.
+    """
     if any(step % budget.chunk for step in (*budget.saves, budget.updates)):
         raise ValueError("save points must be multiples of the compiled chunk")
     start = jax.tree.map(jnp.asarray, parent.actor)
@@ -451,10 +468,7 @@ def train_arms(parent, spread, budget=Budget()):
                 budget.slope_samples,
             )
             norms.append(norm)
-    slopes = {k: float(np.mean([n[k] for n in norms])) for k in parent.critics if norms}
-    if not all(np.all(np.isfinite(x)) for x in jax.tree.leaves(actors)):
-        raise ValueError("nonfinite trained actor")
-    return saved, slopes
+    return saved, norms
 
 
 def evaluate_policies(parent, actors, rules, seeds, workers, per_round, env_kwargs):
@@ -520,7 +534,7 @@ def path_claims(parent, actors, budget):
 
 def test_b(parent, spread, workers, budget=Budget()):
     """Train copies of the actor on frozen critic mixes, then compare real returns."""
-    saved, slopes = train_arms(parent, spread, budget)
+    saved, norms = train_arms(parent, spread, budget)
     actors = saved[budget.main_update]
     rules = {}
     for arm in actors:
@@ -539,13 +553,17 @@ def test_b(parent, spread, workers, budget=Budget()):
         budget.policies_per_round,
         env_args(parent.cfg),
     )
+    if not all(np.all(np.isfinite(x)) for x in jax.tree.leaves(saved)):
+        raise ValueError("nonfinite trained actor")
     result = {
         "returns": returns,
         "temperatures": {
             f"arm{arm}": float(a) for arm, a in temperatures(parent, spread).items()
         },
         "path_claims": path_claims(parent, actors, budget),
-        "slope_norm": slopes,
+        "slope_norm": {
+            k: float(np.mean([n[k] for n in norms])) for k in parent.critics
+        },
     }
     return result, saved
 
@@ -630,6 +648,8 @@ def main(arguments=None, budget=Budget()):
             for step, arms in actors.items()
         }
         atomic_write_bytes(out / "actors.msgpack", flax.serialization.to_bytes(params))
+    own = resource.getrusage(resource.RUSAGE_SELF)
+    simulators = resource.getrusage(resource.RUSAGE_CHILDREN)
     record = {
         "stage": args.stage,
         "identity": parent.identity,
@@ -646,9 +666,10 @@ def main(arguments=None, budget=Budget()):
             "workers": args.workers,
             "load_seconds": loaded - began,
             "run_seconds": time.monotonic() - loaded,
-            "peak_mb_main": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024,
-            "peak_mb_worker": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-            // 1024,
+            "cpu_seconds_main": own.ru_utime + own.ru_stime,
+            "cpu_seconds_workers": simulators.ru_utime + simulators.ru_stime,
+            "peak_mb_main": own.ru_maxrss // 1024,
+            "peak_mb_worker": simulators.ru_maxrss // 1024,
         },
         "result": result,
     }
