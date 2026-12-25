@@ -247,7 +247,7 @@ job copy && ready copy                # after the transfer succeeded; log: COPY_
 
 # 2. Screens and timing trial. The trial's three tasks are normal results of the pool.
 job screen && ready screen
-job a --suffix -trial --pods 1 --parents dog-run_seed3_reference_large \
+job a --suffix trial --pods 1 --parents dog-run_seed3_reference_large \
     humanoid-run_seed3_reference_large dog-run_seed3_reference_small
 
 # 3. After the trial was read and the numbers were settled:

@@ -171,7 +171,7 @@ def render(test, sha, namespace, parents=(), pods=None, suffix=""):
     return string.Template(JOB).substitute(
         names,
         NAMESPACE=namespace,
-        SUFFIX=suffix,
+        SUFFIX=suffix and f"-{suffix}",
         PODS=pods or all_pods,
         SECONDS=seconds,
         CPUS=cpus,
@@ -200,5 +200,5 @@ if __name__ == "__main__":
     parser.add_argument("--namespace", required=True)
     parser.add_argument("--parents", nargs="+", default=(), help="instead of all 12")
     parser.add_argument("--pods", type=int, help="fewer pods, for the timing trial")
-    parser.add_argument("--suffix", default="", help="end of the Job name: -trial")
+    parser.add_argument("--suffix", default="", help="end of the Job name: trial")
     print(render(**vars(parser.parse_args())), end="")

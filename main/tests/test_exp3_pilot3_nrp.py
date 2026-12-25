@@ -45,7 +45,7 @@ def test_screen_and_test_b_are_bound_to_one_cpu_model():
 
 
 def test_trial_takes_chosen_parents_and_pods():
-    trial = job("a", parents=["one", "two"], pods=1, suffix="-trial")
+    trial = job("a", parents=["one", "two"], pods=1, suffix="trial")
     assert trial["metadata"]["name"] == "exp3-pilot3-a-trial"
     assert trial["spec"]["completions"] == trial["spec"]["parallelism"] == 1
     script = trial["spec"]["template"]["spec"]["containers"][0]["args"][0]
