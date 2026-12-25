@@ -1,0 +1,192 @@
+"""CPU checks for Experiment 3 Pilot 3 on a small saved Experiment 2 state."""
+
+import hashlib
+import json
+import pickle
+import shutil
+from unittest.mock import patch
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from experiments import online_exp2
+from experiments.exp12 import exp3_pilot3_load as load
+from experiments.exp12.state import latest_state_dir
+from tests.exp12_helpers import patch_wandb
+
+IDENTITY = {
+    "environment": "humanoid-run",
+    "seed": 3,
+    "reference_regime": "reference_small",
+}
+TINY = {"small": (1, 8), "large": (1, 16)}
+STEPS = 300
+
+
+def write_parent(root):
+    """A finished official state: real config, simulator and save code, tiny critics."""
+    cfg = load.compose_official_config(IDENTITY)
+    make = online_exp2.create_agent
+
+    def tiny_shadow(observation_space, action_space, agent_cfg):
+        wide = agent_cfg.critic_hidden_dim == 1536
+        agent_cfg.critic_num_blocks, agent_cfg.critic_hidden_dim = TINY[
+            "large" if wide else "small"
+        ]
+        return make(observation_space, action_space, agent_cfg)
+
+    with (
+        patch.object(online_exp2, "validate", return_value=(500000, [], [])),
+        patch.object(online_exp2, "create_agent", tiny_shadow),
+        patch(
+            "experiments.exp12.online_exp2_diagnostic.reference_roles",
+            return_value=(TINY["small"], None, None),
+        ),
+    ):
+        runner = online_exp2.OnlineExp2(cfg, str(root))
+    trainer = runner.trainer
+    patchers = patch_wandb()
+    try:
+        trainer._attach_logger()
+        obs, _ = trainer.train_env.reset()
+        for step in range(STEPS):
+            if step:  # as in training: the first action precedes the first statistic
+                trainer.agent.obs_rms.update(obs)
+            action = trainer.train_env.action_space.sample()
+            following, reward, term, trunc, _ = trainer.train_env.step(action)
+            trainer.buffer.add(
+                dict(
+                    observation=obs,
+                    action=action,
+                    reward=reward,
+                    terminated=term,
+                    truncated=trunc,
+                    next_observation=following,
+                )
+            )
+            obs = following
+        trainer.interaction_step, trainer.raw_env_steps = STEPS, 1_000_000
+        batch = trainer.buffer.sample_batch((2, 32))
+        trainer.agent.update_many(
+            0, batch, 30, **trainer.diagnostics.update_kwargs(trainer)
+        )
+        trainer.update_step = 2
+        runner.shadows = {
+            name: online_exp2.Shadow(s.critic, s.target, s.fresh_params, 2)
+            for name, s in runner.shadows.items()
+        }
+        write_shadow = runner._save_shadow
+
+        def official_extras(path):
+            # OfficialExp2._save_shadow at 954b51e adds these to the common format.
+            write_shadow(path)
+            data = pickle.dumps({"shadow_log_bytes": 0})
+            (path / "official_exp2.pkl").write_bytes(data)
+            manifest = json.loads((path / "online_exp2_manifest.json").read_text())
+            manifest.update(
+                protocol="exp2-official-v1",
+                official_sha256=hashlib.sha256(data).hexdigest(),
+                wandb_ids={},
+            )
+            (path / "online_exp2_manifest.json").write_text(json.dumps(manifest))
+
+        runner._save_shadow = official_extras
+        runner.save()
+        (root / "official_protocol.json").write_text(
+            json.dumps({"protocol": "exp2-official-v1", "identity": IDENTITY})
+        )
+        (root / "analysis.json").write_text("{}")
+    finally:
+        for patcher in patchers:
+            patcher.stop()
+        trainer.close()
+    return runner
+
+
+@pytest.fixture(scope="module")
+def saved(tmp_path_factory):
+    root = tmp_path_factory.mktemp("exp2") / "humanoid-run_seed3_reference_small"
+    with patch.object(load, "ARCHITECTURES", TINY):
+        yield root, write_parent(root)
+
+
+@pytest.fixture
+def damaged(saved, tmp_path):
+    root = tmp_path / saved[0].name
+    shutil.copytree(saved[0], root)
+    return root, latest_state_dir(root / "state"), saved[1].source_commit
+
+
+def test_load_round_trip(saved):
+    root, runner = saved
+    parent = load.load_parent(root, runner.source_commit)
+    equal = lambda a, b: jax.tree.map(np.testing.assert_array_equal, a, b)
+    for name, shadow in runner.shadows.items():
+        equal(parent.critics[name].params, shadow.critic.params)
+    sac = runner.trainer._sac_agent
+    equal(parent.actor.params, sac.actor.params)
+    equal(parent.actor.opt_state, sac.actor.opt_state)
+    assert parent.alpha == float(sac.temperature())
+    raw = runner.trainer.buffer.get_observations()
+    np.testing.assert_array_equal(parent.replay_observations, raw)
+    np.testing.assert_array_equal(
+        parent.normalize(raw), runner.trainer.agent._normalize(raw)
+    )
+    assert parent.identity == IDENTITY
+    assert (parent.gamma, parent.reward_scale) == (0.99, 1.0)
+    assert "buffer.npz" in parent.provenance["files_sha256"]
+
+
+def test_load_rejects_bad_hash(damaged):
+    root, state, commit = damaged
+    payload = bytearray((state / "online_exp2.msgpack").read_bytes())
+    payload[len(payload) // 2] ^= 1
+    (state / "online_exp2.msgpack").write_bytes(payload)
+    with pytest.raises(ValueError, match="online_exp2.msgpack"):
+        load.load_parent(root, commit)
+
+
+def test_load_rejects_missing_replay(damaged):
+    root, state, commit = damaged
+    (state / "buffer.npz").unlink()
+    with pytest.raises(ValueError, match="buffer.npz"):
+        load.load_parent(root, commit)
+
+
+def edit_manifest(state, **values):
+    path = state / "online_exp2_manifest.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), **values}))
+
+
+def edit_pickle(path, **values):
+    path.write_bytes(pickle.dumps({**pickle.loads(path.read_bytes()), **values}))
+
+
+@pytest.mark.parametrize(
+    "damage, message",
+    [
+        (lambda root, state: (root / "analysis.json").unlink(), "unfinished"),
+        (
+            lambda root, state: edit_pickle(state / "meta.pkl", raw_env_steps=950_000),
+            "unfinished",
+        ),
+        (lambda root, state: edit_manifest(state, config_sha256="0"), "config"),
+        (lambda root, state: edit_manifest(state, source_commit="0"), "commit"),
+        (lambda root, state: edit_manifest(state, protocol="other"), "protocol"),
+        (
+            lambda root, state: edit_pickle(state / "obs_rms.pkl", count=17.0),
+            "normalizer",
+        ),
+        (
+            lambda root, state: edit_pickle(state / "meta.pkl", update_step=3),
+            "counters",
+        ),
+    ],
+)
+def test_load_rejects_wrong_or_partial_state(damaged, damage, message):
+    root, state, commit = damaged
+    damage(root, state)
+    with pytest.raises(ValueError, match=message):
+        load.load_parent(root, commit)
