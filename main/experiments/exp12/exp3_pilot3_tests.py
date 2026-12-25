@@ -6,6 +6,7 @@ from functools import partial
 import json
 import os
 from pathlib import Path
+import platform
 import resource
 import subprocess
 import time
@@ -598,6 +599,16 @@ def code_commit():
     return git(["git", "rev-parse", "HEAD"]).strip()
 
 
+def cpu_model():
+    """Vendor, family and model number, such as AuthenticAMD-23-49."""
+    try:
+        first = Path("/proc/cpuinfo").read_text().split("\n\n")[0]
+    except FileNotFoundError:
+        return platform.machine()
+    fields = dict(map(str.strip, x.split(":", 1)) for x in first.splitlines())
+    return "-".join(fields.get(k, "?") for k in ("vendor_id", "cpu family", "model"))
+
+
 def main(arguments=None, budget=Budget()):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", choices=("screen", "a", "b"), required=True)
@@ -631,6 +642,12 @@ def main(arguments=None, budget=Budget()):
     noise = finished("a") if args.stage == "b" else None
     if args.stage == "b" and noise is None:
         raise ValueError("Test B needs the spreads measured by Test A")
+    # Another CPU rounds differently, the episodes drift apart and arm 0 misses its check.
+    if args.stage == "b" and screened["runtime"]["cpu"] != cpu_model():
+        raise ValueError(
+            f"screened on {screened['runtime']['cpu']}, this is {cpu_model()}: "
+            "Test B must run on the CPU model of the screen"
+        )
 
     set_matmul_precision()
     configure_compilation_cache()
@@ -662,6 +679,8 @@ def main(arguments=None, budget=Budget()):
         "config": OmegaConf.to_container(parent.cfg, resolve=True),
         "runtime": {
             "device": jax.devices()[0].device_kind,
+            "cpu": cpu_model(),
+            "node": os.environ.get("NODE_NAME") or platform.node(),
             "jax": jax.__version__,
             "workers": args.workers,
             "load_seconds": loaded - began,

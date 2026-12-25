@@ -166,6 +166,16 @@ def test_load_rejects_missing_replay(damaged):
         load.load_parent(root, commit)
 
 
+def test_state_saved_on_a_gpu_loads_without_one(damaged):
+    root, state, commit = damaged
+    file = state / "agent_ckpt" / "_sharding"
+    text = file.read_text()
+    name = str(jax.devices()[0])
+    assert name in text
+    file.write_text(text.replace(name, "cuda:0"))
+    load.load_parent(root, commit)
+
+
 def edit_manifest(state, **values):
     path = state / "online_exp2_manifest.json"
     path.write_text(json.dumps({**json.loads(path.read_text()), **values}))
@@ -962,6 +972,17 @@ def test_an_unusable_parent_stops_before_test_a(command, monkeypatch):
     command("screen")
     with pytest.raises(ValueError, match="replace"):
         command("a")
+
+
+def test_test_b_refuses_another_cpu_than_the_screens(command, monkeypatch):
+    returns = {"parent_noisy": [1.0]}
+    monkeypatch.setattr(pilot, "screen", lambda *_: {"usable": True, "returns": returns})
+    monkeypatch.setattr(pilot, "test_a", lambda *_: {"spread": SPREAD})
+    command("screen")
+    monkeypatch.setattr(pilot, "cpu_model", lambda: "another-cpu")
+    command("a")
+    with pytest.raises(ValueError, match="CPU model of the screen"):
+        command("b")
 
 
 def test_made_up_parent_runs_end_to_end_into_the_gate_reader(command, monkeypatch):

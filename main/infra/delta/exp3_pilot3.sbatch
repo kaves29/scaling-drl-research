@@ -27,16 +27,17 @@ if nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>/dev/null; t
     # The rollout policy runs on the CPU, the critics on the GPU.
     export JAX_PLATFORMS=cuda,cpu
     nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used --format=csv,noheader -l 5 \
-        > "$results/logs/gpu_${SLURM_JOB_ID:-local}.csv" &
+        > "$results/logs/gpu_${SLURM_JOB_ID:-${POD_NAME:-local}}.csv" &
 elif [[ ! " $* " =~ " --tests screen "(--|$) ]]; then
     echo "No GPU: only --tests screen may run here, everything else needs a GPU" >&2
     exit 2
 fi
 # Single-threaded so that the rounding of the rollout policy is fixed.
 export XLA_FLAGS=--xla_cpu_multi_thread_eigen=false
-export XLA_PYTHON_CLIENT_PREALLOCATE=false MUJOCO_GL=egl PYOPENGL_PLATFORM=egl
+export XLA_PYTHON_CLIENT_PREALLOCATE=false MUJOCO_GL=${MUJOCO_GL:-egl} PYOPENGL_PLATFORM=egl
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 WANDB_MODE=disabled
-export EXP12_JAX_CACHE_DIR="$results/jax_cache"
+# Compiled CPU code must not travel between CPU models: mixed clusters set a local folder.
+export EXP12_JAX_CACHE_DIR="${EXP12_JAX_CACHE_DIR:-$results/jax_cache}"
 # exec: the pool itself receives the warning signal and frees its tasks.
 exec "$python" -B scripts/exp3_pilot3_pool.py --exp2-results "$exp2" --results "$results" \
     --source-commit "$source_sha" --exp2-commit "$exp2_sha" "$@"
