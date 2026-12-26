@@ -147,6 +147,7 @@ class EnvRestoreBreakTest(unittest.TestCase):
                 fresh = _env(env_type, env_name)
                 fresh.reset()
                 state["env"]["actions"] = []
+                state["env"].pop("repeat_limits", None)  # must match the emptied actions
                 exp12_envs.restore_env(fresh, state)
                 self.assertGreater(_mismatches(env, fresh, actions), 0)
 
