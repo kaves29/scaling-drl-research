@@ -1,4 +1,4 @@
-# Does Critic Scaling Degrade the Actor? A Study of Asymmetric Scaling in SimBa-SAC
+# Critic Plasticity and Actor-Update Dynamics under Asymmetric Critic Scaling in SimBa-SAC
 
 ## Abstract
 
