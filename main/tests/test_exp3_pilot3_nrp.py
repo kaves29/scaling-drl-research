@@ -34,6 +34,7 @@ def test_job_is_complete_and_its_script_parses(wave):
     assert ("nvidia.com/gpu" in container["resources"]["limits"]) == (wave in "ab")
     assert "sleep" not in script  # not allowed in NRP Jobs
     assert set(rules(wave)["kubernetes.io/hostname"]) == set(nrp.BAD_NODES)
+    assert rules(wave)["topology.kubernetes.io/region"] == ["us-west"]
     if wave != "copy":
         assert f"--stage 1 --tests {wave} " in script and script.count(SHA) >= 3
 

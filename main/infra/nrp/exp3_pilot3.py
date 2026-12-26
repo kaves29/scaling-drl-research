@@ -155,6 +155,8 @@ def render(test, sha, namespace, parents=(), pods=None, suffix=""):
     all_pods, gpus, cpus, request, limit, seconds, rules = WAVES[test]
     rules = [
         ("kubernetes.io/arch", "In", ["amd64"]),
+        # The PVC is CephFS in us-west; writes from other regions were about 5 MB/min.
+        ("topology.kubernetes.io/region", "In", ["us-west"]),
         ("kubernetes.io/hostname", "NotIn", BAD_NODES),
         *rules,
     ]
