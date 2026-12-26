@@ -37,9 +37,7 @@ GPUS = [
     "NVIDIA-TITAN-RTX",
     "Quadro-RTX-6000",
     "NVIDIA-GeForce-RTX-2080-Ti",
-    "Tesla-V100-PCIE-16GB",
-    "Tesla-V100-SXM2-16GB",
-]
+]  # no V100: 2 wave-a tasks did not finish in 2 h on it
 # Screen and Test B replay the same episodes and must round alike: AMD EPYC Rome only.
 CPU_LABEL = "feature.node.kubernetes.io/cpu-model."
 SAME_CPU = [
@@ -53,7 +51,7 @@ ANY_GPU = [("nvidia.com/gpu.product", "In", GPUS)]
 WAVES = {
     "copy": (1, 0, 1, "2Gi", "2Gi", 7200, NO_GPU),
     "screen": (1, 0, 6, "36Gi", "40Gi", 7200, NO_GPU + SAME_CPU),
-    "a": (3, 1, 8, "40Gi", "48Gi", 7200, ANY_GPU),
+    "a": (3, 1, 8, "40Gi", "48Gi", 10800, ANY_GPU),
     "b": (3, 1, 8, "40Gi", "48Gi", 5400, ANY_GPU + SAME_CPU),
 }
 
@@ -114,7 +112,7 @@ spec:
   completionMode: Indexed
   completions: $PODS
   parallelism: $PODS
-  backoffLimitPerIndex: 2
+  backoffLimitPerIndex: $RETRIES
   template:
     spec:
       restartPolicy: Never
@@ -177,6 +175,7 @@ def render(test, sha, namespace, parents=(), pods=None, suffix=""):
         SUFFIX=suffix and f"-{suffix}",
         PODS=pods or all_pods,
         SECONDS=seconds,
+        RETRIES=1 if test == "a" else 2,  # wave a: one retry keeps stage 1 under 40 GPU-h
         CPUS=cpus,
         REQUEST=request,
         LIMIT=limit,
