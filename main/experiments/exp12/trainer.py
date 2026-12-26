@@ -1,6 +1,6 @@
 """Exp 1/2 SAC training loop with exact, complete state save/restore.
 
-The per-step body mirrors experiments/angle_1.py's loop, in the same RNG
+The per-step body mirrors the original SimBa training loop, in the same RNG
 consumption order, except that (as in SimBa's released run.py) actions are
 uniform random until the replay buffer holds min_length transitions. With
 min_length=1 the two loops coincide exactly, which the parity test uses. Differences are only in what is persisted: a save captures

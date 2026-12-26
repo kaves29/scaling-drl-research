@@ -17,7 +17,7 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
-from experiments.angle_1 import PendingUpdateMetrics
+from experiments.shared import PendingUpdateMetrics
 
 KL_STREAM = 0x4B4C5246  # "KLRF"
 

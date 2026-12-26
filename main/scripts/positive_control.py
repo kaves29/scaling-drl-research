@@ -168,7 +168,7 @@ def run(args) -> int:
     import omegaconf
     import orbax.checkpoint
 
-    from experiments.angle_1 import DONE_MARKER
+    from experiments.shared import DONE_MARKER
     from experiments.exp12 import fork
     from experiments.exp12.m_selection import evaluate, loss_rounds
     from experiments.exp12.probe import critic_optimizer, iqm, probe_config, run_probe
