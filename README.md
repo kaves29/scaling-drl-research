@@ -1,4 +1,4 @@
-# Critic-to-Actor Leakage: Understanding Pathology Propagation in Scaled Actor-Critic DRL
+# Does Critic Scaling Degrade the Actor? A Study of Asymmetric Scaling in SimBa-SAC
 
 ## Abstract
 
