@@ -199,7 +199,7 @@ def backfill_done(status):
 
 
 # ---------------------------------------------------------------------------
-# Experiments 1 and 2 (.claude/methodology-exp1-exp2.md). `--grid exp12` writes
+# Experiments 1 and 2 (docs/methodology-exp1-exp2.md). `--grid exp12` writes
 #   exp12_exp1_jobs.txt          the 195-run Exp 1 grid (3 critics x 13 envs x 5 seeds)
 #   exp2_arms_<device>.txt       one injected-arm job per completed fork, grouped by the
 #                                GPU model that produced the fork (amendment (p)); only

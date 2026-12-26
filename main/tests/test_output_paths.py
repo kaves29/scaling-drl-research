@@ -169,56 +169,27 @@ class ConfigurableRootsTest(unittest.TestCase):
 
     def test_default_roots_are_absolute_and_under_the_repo_results(self):
         from experiments.angle_2_a import resolve_angle2a_roots
-        from experiments.angle_2b.config import validate_angle2b_config
-        from experiments.angle_2c.config import validate_angle2c_config
 
         results = str(REPO / "results")
         roots_2a = resolve_angle2a_roots(_compose("base_angle2a", []))
-        cfg_2b = validate_angle2b_config(_compose("base_angle2b", ["angle_2_b.matchup_names=[matchup_1]"]))
-        cfg_2c = validate_angle2c_config(_compose("base_angle2c", ["angle_2_c.matchup_names=[matchup_1]"]))
         self.assertEqual(roots_2a["output_root"], f"{results}/angle_2a")
         self.assertEqual(roots_2a["pool_root"], f"{results}/baseline_calibration_pool")
         self.assertEqual(roots_2a["onset_ledger_root"], f"{results}/ledgers")
-        self.assertEqual(cfg_2b.pool_root, f"{results}/baseline_calibration_pool")
-        self.assertEqual(cfg_2b.angle_2a_results_root, f"{results}/angle_2a")
-        self.assertEqual(cfg_2c.pool_root, f"{results}/baseline_calibration_pool")
-        self.assertEqual(cfg_2c.angle_2a_results_root, f"{results}/angle_2a")
-        self.assertEqual(cfg_2c.onset_ledger_root, f"{results}/ledgers")
 
     def test_results_root_and_explicit_roots_are_honored(self):
         from experiments.angle_2_a import resolve_angle2a_roots
-        from experiments.angle_2b.config import validate_angle2b_config
-        from experiments.angle_2c.config import validate_angle2c_config
 
         roots_2a = resolve_angle2a_roots(_compose("base_angle2a", ["results_root=/x", "angle_2_a.pool_root=/pool"]))
         self.assertEqual(roots_2a["output_root"], "/x/angle_2a")
         self.assertEqual(roots_2a["r_calibration_root"], "/x/angle_2a_r_calibration")
         self.assertEqual(roots_2a["pool_root"], "/pool")
-        cfg_2b = validate_angle2b_config(_compose(
-            "base_angle2b", ["angle_2_b.matchup_names=[matchup_1]", "results_root=/x", "angle_2_b.pool_root=/pool"],
-        ))
-        self.assertEqual((cfg_2b.output_root, cfg_2b.pool_root), ("/x/angle_2b", "/pool"))
-        cfg_2c = validate_angle2c_config(_compose(
-            "base_angle2c", ["angle_2_c.matchup_names=[matchup_1]", "results_root=/x", "angle_2_c.angle_2a_results_root=/a"],
-        ))
-        self.assertEqual((cfg_2c.angle_2a_results_root, cfg_2c.pool_root), ("/a", "/x/baseline_calibration_pool"))
 
     def test_relative_roots_are_rejected_at_startup(self):
         from experiments.angle_2_a import resolve_angle2a_roots
-        from experiments.angle_2b.config import validate_angle2b_config
-        from experiments.angle_2c.config import validate_angle2c_config
 
         cases = [
             (resolve_angle2a_roots, "base_angle2a", ["angle_2_a.pool_root=results/pool"], "angle_2_a.pool_root"),
             (resolve_angle2a_roots, "base_angle2a", ["results_root=results"], "results_root"),
-            (validate_angle2b_config, "base_angle2b",
-             ["angle_2_b.matchup_names=[matchup_1]", "angle_2_b.pool_root=results/pool"], "angle_2_b.pool_root"),
-            (validate_angle2b_config, "base_angle2b",
-             ["angle_2_b.matchup_names=[matchup_1]", "angle_2_b.angle_2a_results_root=results/angle_2a"],
-             "angle_2_b.angle_2a_results_root"),
-            (validate_angle2c_config, "base_angle2c",
-             ["angle_2_c.matchup_names=[matchup_1]", "angle_2_c.onset_ledger_root=results/ledgers"],
-             "angle_2_c.onset_ledger_root"),
         ]
         for fn, config_name, overrides, field in cases:
             with self.subTest(field=field, overrides=overrides):

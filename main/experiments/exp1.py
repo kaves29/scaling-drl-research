@@ -1,4 +1,4 @@
-"""Experiment 1 entry point (.claude/methodology-exp1-exp2.md).
+"""Experiment 1 entry point (docs/methodology-exp1-exp2.md).
 
 One run = (critic architecture, environment, seed). Resumes bit-exactly from
 the latest complete state in `<checkpoint_dir>/state`.

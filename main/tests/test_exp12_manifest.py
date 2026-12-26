@@ -45,19 +45,19 @@ class Exp12GridTest(unittest.TestCase):
                 "code": {"commit": "a" * 40, "dirty": False},
                 "resolved_config": {"seed": 1},
             }))
-            with mock.patch("experiments.exp2_arm.code_version", return_value={
+            with mock.patch("utils.run_metadata.code_version", return_value={
                 "commit": "a" * 40, "dirty": False,
             }):
                 check_matches_parent(cfg, source)
-            with mock.patch("experiments.exp2_arm.code_version", return_value={
+            with mock.patch("utils.run_metadata.code_version", return_value={
                 "commit": "b" * 40, "dirty": False,
             }):
-                with self.assertRaisesRegex(ValueError, "source commit/dirty state"):
+                with self.assertRaisesRegex(ValueError, "exact clean, verified source"):
                     check_matches_parent(cfg, source)
-            with mock.patch("experiments.exp2_arm.code_version", return_value={
+            with mock.patch("utils.run_metadata.code_version", return_value={
                 "commit": "a" * 40, "dirty": True,
             }):
-                with self.assertRaisesRegex(ValueError, "source commit/dirty state"):
+                with self.assertRaisesRegex(ValueError, "exact clean, verified source"):
                     check_matches_parent(cfg, source)
 
     def setUp(self):

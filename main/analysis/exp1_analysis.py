@@ -1,4 +1,4 @@
-"""Experiment 1 analysis (.claude/methodology-exp1-exp2.md; decisions C1-C3).
+"""Experiment 1 analysis (docs/methodology-exp1-exp2.md; decisions C1-C3).
 
 Primary endpoint: plasticity loss at the final scheduled check,
 difference = IQM(scaled) - IQM(D2W512) over all runs, pooled across
