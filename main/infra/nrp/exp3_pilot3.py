@@ -80,11 +80,12 @@ env=$ROOT/env-$SHORT.tar
 mkdir -p "$$results/logs"
 # The screen builds the environment once: GPU pods start sooner and all use the same packages.
 if [ -f "$$env" ]; then
-  tar -xf "$$env" -C /opt
+  tar -b 8192 -xf "$$env" -C /opt
 elif [ $TEST = screen ]; then
   python3.12 -m venv /opt/env
   /opt/env/bin/pip install -q --no-cache-dir -r /opt/repo/main/requirements.txt "jax[cuda12-pip]==0.4.34"
-  tar -cf "$$env.$$POD_NAME" -C /opt env
+  # 4 MiB records: with the 10 KiB default, writing to CephFS was about 15 MB/min.
+  tar -b 8192 -cf "$$env.$$POD_NAME" -C /opt env
   mv "$$env.$$POD_NAME" "$$env"
 else
   echo "no environment: run the screen first" >&2; exit 2
