@@ -23,6 +23,10 @@ BAD_NODES = [
     "nautilus-it-gpu04.fullerton.edu",  # these three do not honour CephFS file locks
     "gpu-04.nrp.mghpcc.org",
     "cph-dgx-node8.humboldt.edu",
+    "k8s-haosu-09.sdsc.optiputer.net",  # these four left Ready 26 to 108 times in 48 h (2026-12-26)
+    "k8s-haosu-11.sdsc.optiputer.net",
+    "k8s-haosu-12.sdsc.optiputer.net",
+    "k8s-haosu-23.sdsc.optiputer.net",
 ]
 GPUS = [
     "NVIDIA-A10",
@@ -37,7 +41,9 @@ GPUS = [
     "NVIDIA-TITAN-RTX",
     "Quadro-RTX-6000",
     "NVIDIA-GeForce-RTX-2080-Ti",
-]  # no V100: 2 wave-a tasks did not finish in 2 h on it
+]  # no V100: on chi-dgx-node01 to 03 they stay below 130 W; 2 tasks did not finish in 2 h
+US = ["us-west", "us-central", "us-east", "us-mountain"]
+MAX_STARTS = 6  # containers per GPU wave over all its Jobs: stage 1 stays under 40 GPU-h
 # Screen and Test B replay the same episodes and must round alike: AMD EPYC Rome only.
 CPU_LABEL = "feature.node.kubernetes.io/cpu-model."
 SAME_CPU = [
@@ -68,14 +74,15 @@ echo "COPY_VERIFIED $$(wc -l < $ROOT/exp2/parents.sha256) files"
 
 RUN = """\
 set -euo pipefail
+results=$ROOT/results-$SHORT
+mkdir -p "$$results/logs"
+$START_CAP
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends ca-certificates git python3.12 python3.12-venv libegl1 libgl1 libglfw3 libx11-6 libxext6 >/dev/null
 git clone -q https://github.com/kaves29/scaling-drl-research /opt/repo
 git -C /opt/repo checkout -q --detach $SHA
-results=$ROOT/results-$SHORT
 env=$ROOT/env-$SHORT.tar
-mkdir -p "$$results/logs"
 # The screen builds the environment once: GPU pods start sooner and all use the same packages.
 if [ -f "$$env" ]; then
   tar -b 8192 -xf "$$env" -C /opt
@@ -102,6 +109,12 @@ exec bash /opt/repo/main/infra/delta/exp3_pilot3.sbatch /opt/repo /opt/env/bin/p
   /exp2 "$$results" $SHA $EXP2_SHA --stage 1 --tests $TEST --slots $TEST=$$slots$PARENTS
 """
 
+# Evicted pods count too, so retries cannot pass the GPU-hour cap.
+START_CAP = """\
+touch "$$results/logs/start_$$POD_NAME"
+starts=("$$results"/logs/start_exp3-pilot3-$TEST-*)
+if [ "$${#starts[@]}" -gt $MAX_STARTS ]; then echo "GPU budget of wave $TEST is used up" >&2; exit 2; fi"""
+
 JOB = """\
 apiVersion: batch/v1
 kind: Job
@@ -112,7 +125,7 @@ spec:
   completionMode: Indexed
   completions: $PODS
   parallelism: $PODS
-  backoffLimitPerIndex: $RETRIES
+  backoffLimitPerIndex: 2
   template:
     spec:
       restartPolicy: Never
@@ -154,8 +167,8 @@ def render(test, sha, namespace, parents=(), pods=None, suffix=""):
     all_pods, gpus, cpus, request, limit, seconds, rules = WAVES[test]
     rules = [
         ("kubernetes.io/arch", "In", ["amd64"]),
-        # The PVC is CephFS in us-west; writes from other regions were about 5 MB/min.
-        ("topology.kubernetes.io/region", "In", ["us-west"]),
+        # The PVC is CephFS in us-west. GPU waves mostly read it (13-20 MB/s from other regions).
+        ("topology.kubernetes.io/region", "In", US if gpus else ["us-west"]),
         ("kubernetes.io/hostname", "NotIn", BAD_NODES),
         *rules,
     ]
@@ -167,6 +180,8 @@ def render(test, sha, namespace, parents=(), pods=None, suffix=""):
     names = dict(TEST=test, SHA=sha, SHORT=sha[:8], EXP2_SHA=EXP2_SHA, ROOT=ROOT)
     names |= dict(IMAGE=IMAGE, SLOTS="3:2" if test == "screen" else "3:3")
     names |= dict(PARENTS=" --parents " + " ".join(parents) if parents else "")
+    names |= dict(MAX_STARTS=MAX_STARTS)
+    names["START_CAP"] = string.Template(START_CAP if gpus else "").substitute(names)
     copying = test == "copy"
     script = string.Template(COPY if copying else RUN).substitute(names)
     return string.Template(JOB).substitute(
@@ -175,7 +190,6 @@ def render(test, sha, namespace, parents=(), pods=None, suffix=""):
         SUFFIX=suffix and f"-{suffix}",
         PODS=pods or all_pods,
         SECONDS=seconds,
-        RETRIES=1 if test == "a" else 2,  # wave a: one retry keeps stage 1 under 40 GPU-h
         CPUS=cpus,
         REQUEST=request,
         LIMIT=limit,

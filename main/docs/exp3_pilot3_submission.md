@@ -162,7 +162,7 @@ only the way jobs start differs. `infra/nrp/exp3_pilot3.py` prints the Jobs.
 |---|---|---|---|---|---|---|---|
 | `copy` | 1 | - | 1 | 2 Gi | - | 2 h | CPU only |
 | `screen` | 1 | - | 6 | 36 (40) Gi | 3 x 2 | 2 h | CPU only, AMD EPYC Rome |
-| `a` | 3 | 1 | 8 | 40 (48) Gi | 3 x 3; below 20 GB of GPU memory 2 x 4 | 2 h | any listed GPU |
+| `a` | 3 | 1 | 8 | 40 (48) Gi | 3 x 3; below 20 GB of GPU memory 2 x 4 | 3 h | any listed GPU |
 | `b` | 3 | 1 | 8 | 40 (48) Gi | same as `a` | 1.5 h | listed GPU **and** AMD EPYC Rome |
 
 Kubernetes has no job dependencies, and NRP bans waiting with `sleep` in a Job. So each wave
@@ -176,8 +176,10 @@ set-up before it exits.
   `logs/gpu_<pod>.csv` (GPU use and memory every 5 s). Each result holds node, CPU and GPU model.
 - A lost or evicted pod is replaced up to twice per place; its tasks are free at once after a
   normal stop and after 5 minutes otherwise.
-- With all retries used up to their time limits, waves `a` and `b` cost at most
-  3 x 3 x 2 h + 3 x 3 x 1.5 h = 31.5 GPU-hours, and the trial at most 6 more.
+- Each GPU wave may start 6 containers over all its Jobs (`logs/start_<pod>`), so waves `a`
+  and `b` run at most 6 x 3 h + 6 x 1.5 h = 27 GPU-hours; about 7 were used by 2026-12-26.
+  A pod that holds a GPU but never starts its container is not counted.
+- GPU waves run in every US region: us-west has only one open listed GPU on EPYC Rome for `b`.
 
 ### GPU types
 

@@ -34,7 +34,8 @@ def test_job_is_complete_and_its_script_parses(wave):
     assert ("nvidia.com/gpu" in container["resources"]["limits"]) == (wave in "ab")
     assert "sleep" not in script  # not allowed in NRP Jobs
     assert set(rules(wave)["kubernetes.io/hostname"]) == set(nrp.BAD_NODES)
-    assert rules(wave)["topology.kubernetes.io/region"] == ["us-west"]
+    regions = nrp.US if wave in "ab" else ["us-west"]
+    assert rules(wave)["topology.kubernetes.io/region"] == regions
     if wave != "copy":
         assert f"--stage 1 --tests {wave} " in script and script.count(SHA) >= 3
 
@@ -43,6 +44,18 @@ def test_screen_and_test_b_are_bound_to_one_cpu_model():
     cpu = lambda wave: {k: v for k, v in rules(wave).items() if k.startswith(nrp.CPU_LABEL)}
     assert cpu("screen") == cpu("b") and len(cpu("b")) == 3
     assert cpu("a") == {}
+
+
+def test_gpu_waves_stop_at_the_start_cap(tmp_path):
+    text = lambda wave: job(wave)["spec"]["template"]["spec"]["containers"][0]["args"][0]
+    assert "start_" not in text("screen")
+    head = text("a").split("export DEBIAN")[0].replace(nrp.ROOT, str(tmp_path))
+    start = lambda name: subprocess.run(
+        ["bash", "-c", head], env={**os.environ, "POD_NAME": name}, stderr=subprocess.PIPE
+    ).returncode
+    pods = [f"exp3-pilot3-a-{i}-abcde" for i in range(nrp.MAX_STARTS + 1)]
+    start("exp3-pilot3-b-0-abcde")  # the other wave has its own budget
+    assert [start(pod) for pod in pods] == [0] * nrp.MAX_STARTS + [2]
 
 
 def test_trial_takes_chosen_parents_and_pods():
