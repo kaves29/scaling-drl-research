@@ -177,7 +177,7 @@ set-up before it exits.
 - A lost or evicted pod is replaced up to twice per place; its tasks are free at once after a
   normal stop and after 5 minutes otherwise.
 - Each GPU wave may start 6 containers over all its Jobs (`logs/start_<pod>`), so waves `a`
-  and `b` run at most 6 x 3 h + 6 x 1.5 h = 27 GPU-hours; about 7 were used by 2026-12-26.
+  and `b` run at most 6 x 3 h + 6 x 3 h = 36 GPU-hours. Stage 1: about 12.3 were used when `b` was submitted, so at most 30.3.
   A pod that holds a GPU but never starts its container is not counted.
 - GPU waves run in every US region: us-west has only one open listed GPU on EPYC Rome for `b`.
 

@@ -58,7 +58,7 @@ WAVES = {
     "copy": (1, 0, 1, "2Gi", "2Gi", 7200, NO_GPU),
     "screen": (1, 0, 6, "36Gi", "40Gi", 7200, NO_GPU + SAME_CPU),
     "a": (3, 1, 8, "40Gi", "48Gi", 10800, ANY_GPU),
-    "b": (3, 1, 8, "40Gi", "48Gi", 5400, ANY_GPU + SAME_CPU),
+    "b": (3, 1, 8, "40Gi", "48Gi", 10800, ANY_GPU + SAME_CPU),
 }
 
 COPY = """\
