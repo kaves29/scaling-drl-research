@@ -43,7 +43,8 @@ GPUS = [
     "NVIDIA-GeForce-RTX-2080-Ti",
 ]  # no V100: on chi-dgx-node01 to 03 they stay below 130 W; 2 tasks did not finish in 2 h
 US = ["us-west", "us-central", "us-east", "us-mountain"]
-MAX_STARTS = 6  # containers per GPU wave over all its Jobs: stage 1 stays under 40 GPU-h
+STARTS = {1: 6, 2: 4}  # containers per GPU wave; stage 1 plus stage 2 stay under 40 GPU-h
+MAX_STARTS = STARTS[1]
 # Screen and Test B replay the same episodes and must round alike: AMD EPYC Rome only.
 CPU_LABEL = "feature.node.kubernetes.io/cpu-model."
 SAME_CPU = [
@@ -106,13 +107,13 @@ if [ $TEST != screen ]; then
   [ "$$memory" -ge 20000 ] || slots=2:4
 fi
 exec bash /opt/repo/main/infra/delta/exp3_pilot3.sbatch /opt/repo /opt/env/bin/python \\
-  /exp2 "$$results" $SHA $EXP2_SHA --stage 1 --tests $TEST --slots $TEST=$$slots$PARENTS
+  /exp2 "$$results" $SHA $EXP2_SHA --stage $STAGE --tests $TEST --slots $TEST=$$slots$PARENTS
 """
 
 # Evicted pods count too, so retries cannot pass the GPU-hour cap.
 START_CAP = """\
 touch "$$results/logs/start_$$POD_NAME"
-starts=("$$results"/logs/start_exp3-pilot3-$TEST-*)
+starts=("$$results"/logs/start_exp3-pilot3-$TEST$STAGE_TAG-*)
 if [ "$${#starts[@]}" -gt $MAX_STARTS ]; then echo "GPU budget of wave $TEST is used up" >&2; exit 2; fi"""
 
 JOB = """\
@@ -161,7 +162,9 @@ $SCRIPT
 $STAGING"""
 
 
-def render(test, sha, namespace, parents=(), pods=None, suffix=""):
+def render(test, sha, namespace, parents=(), pods=None, suffix="", stage=1):
+    tag = "-s2" if stage == 2 else ""
+    suffix = "s2" if stage == 2 and not suffix else suffix
     if not re.fullmatch("[0-9a-f]{40}", sha):
         raise SystemExit("--sha needs the full commit")
     all_pods, gpus, cpus, request, limit, seconds, rules = WAVES[test]
@@ -180,7 +183,7 @@ def render(test, sha, namespace, parents=(), pods=None, suffix=""):
     names = dict(TEST=test, SHA=sha, SHORT=sha[:8], EXP2_SHA=EXP2_SHA, ROOT=ROOT)
     names |= dict(IMAGE=IMAGE, SLOTS="3:2" if test == "screen" else "3:3")
     names |= dict(PARENTS=" --parents " + " ".join(parents) if parents else "")
-    names |= dict(MAX_STARTS=MAX_STARTS)
+    names |= dict(MAX_STARTS=STARTS[stage], STAGE=stage, STAGE_TAG=tag)
     names["START_CAP"] = string.Template(START_CAP if gpus else "").substitute(names)
     copying = test == "copy"
     script = string.Template(COPY if copying else RUN).substitute(names)
@@ -217,4 +220,5 @@ if __name__ == "__main__":
     parser.add_argument("--parents", nargs="+", default=(), help="instead of all 12")
     parser.add_argument("--pods", type=int, help="fewer pods, for the timing trial")
     parser.add_argument("--suffix", default="", help="end of the Job name: trial")
+    parser.add_argument("--stage", type=int, choices=(1, 2), default=1)
     print(render(**vars(parser.parse_args())), end="")
