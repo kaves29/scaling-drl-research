@@ -283,3 +283,13 @@ def test_fit_critic_learns_and_can_be_split():
         s = s.replace(critic=half, target_critic=half_target)
     close(s.critic.params, critic.params, atol=1e-5)
     close(s.target_critic.params, target.params, atol=1e-5)
+
+
+def test_dense_dot_is_the_default_dot_general():
+    from scale_rl.networks.layers import dense_dot
+
+    rng = np.random.default_rng(0)
+    x, kernel, weight = (jnp.asarray(rng.normal(size=s), jnp.float32) for s in ((8, 5), (5, 7), (8, 7)))
+    dims = (((1,), (0,)), ((), ()))
+    run = lambda f: jax.value_and_grad(lambda x, k: (f(x, k, dims) * weight).sum(), (0, 1))(x, kernel)
+    jax.tree.map(lambda a, b: np.testing.assert_allclose(a, b, rtol=1e-5), run(dense_dot), run(jax.lax.dot_general))
