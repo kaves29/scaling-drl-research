@@ -47,7 +47,12 @@ def test_loading_check():
 def test_cells_snapshots_and_run_search(tmp_path):
     assert len(exp3_online_jobs.CELLS) == 24
     assert snapshot_steps(500_000) == [50_000 * k for k in (1, 2, 4, 6, 8, 10)]
-    for folder, role in (("a/b", "confirmatory"), ("c", "dev")):
+    project = "echocritic_official_exp1"
+    for folder, role, experiment in (
+        ("a/b", "confirmatory", "exp1"),
+        ("c", "dev", "exp1"),
+        ("d", "confirmatory", "exp2"),
+    ):
         run = tmp_path / folder
         run.mkdir(parents=True)
         (run / "DONE").touch()
@@ -56,10 +61,11 @@ def test_cells_snapshots_and_run_search(tmp_path):
             seed=2,
             critic_num_blocks=4,
             critic_hidden_dim=1536,
-            official_exp1_version="no-hb-v1",
+            project_name=project,
             run_role=role,
         )
-        (run / "run_metadata.json").write_text(json.dumps({"resolved_config": config}))
+        metadata = {"resolved_config": config, "identity": {"experiment": experiment}}
+        (run / "run_metadata.json").write_text(json.dumps(metadata))
     found = exp3_online_jobs.find_runs([tmp_path])
     assert found == {("dog-run", "D4W1536", 2): tmp_path / "a/b"}
 
@@ -148,7 +154,8 @@ def test_report_pairs_small_and_large_by_seed(tmp_path):
                 arms[f"critic_{step:g}"] = arm | {"returns": [gain]}
                 arms[f"random_{step:g}"] = arm
             identity = dict(environment="dog-run", critic=critic, seed=seed)
-            identity["interaction_step"] = 10
+            # Forked large runs end later than small ones: they still pair.
+            identity |= dict(point="final", interaction_step=10 + len(critic) * seed)
             record = dict(identity=identity, arms=arms, steps=list(exp3_exam.STEPS))
             record |= dict(value=dict(mse_over_variance=1.0, bias=0.0))
             record["matches_saved_eval"] = None

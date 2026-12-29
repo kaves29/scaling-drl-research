@@ -31,7 +31,13 @@ def rows(folder):
                 {
                     **{
                         k: record["identity"][k]
-                        for k in ("environment", "critic", "seed", "interaction_step")
+                        for k in (
+                            "environment",
+                            "critic",
+                            "seed",
+                            "point",
+                            "interaction_step",
+                        )
                     },
                     "step": step,
                     "base": base,
@@ -52,7 +58,7 @@ def rows(folder):
 
 def compare(table):
     """Seed means by environment, step size and critic; and seeds where small > large."""
-    keys = ["environment", "interaction_step", "step"]
+    keys = ["environment", "point", "step"]
     values = ["base", "advice", "real", "claimed", "real_discounted"]
     values += ["value_mse_over_var", "applied", "clipped"]
     means = table.groupby(keys + ["critic"])[values].mean()

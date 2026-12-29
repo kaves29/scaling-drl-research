@@ -43,13 +43,15 @@ def load_run(run_dir, state=None):
     run_dir = Path(run_dir).resolve()
     metadata = json.loads((run_dir / "run_metadata.json").read_text())
     cfg = OmegaConf.create(metadata["resolved_config"])
-    if state is None:
+    final = state is None
+    if final:
         state = latest_state_dir(run_dir / "state")
         if state is None:
             raise ValueError(f"{run_dir}: no saved state")
         meta = load_meta(state)
         step = meta["interaction_step"]
-        if step != int(cfg.num_interaction_steps):
+        # A forked large run of the earlier campaign can end after the budget.
+        if step < int(cfg.num_interaction_steps):
             raise ValueError(f"{run_dir}: unfinished run (step {step})")
         rows = [r for r in meta["eval_rows"] if r["interaction_step"] == step]
         saved_eval = [r["return"] for r in rows]
@@ -76,6 +78,7 @@ def load_run(run_dir, state=None):
         "seed": int(cfg.seed),
         "critic": f"D{cfg.agent.critic_num_blocks}W{cfg.agent.critic_hidden_dim}",
         "interaction_step": int(step),
+        "point": "final" if final else int(step),
         "state": str(state),
     }
     return dict(

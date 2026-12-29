@@ -42,10 +42,16 @@ def find_runs(roots):
             run_dir = path.parent
             if not (run_dir / "DONE").exists():
                 continue
-            cfg = json.loads(path.read_text())["resolved_config"]
-            official = cfg.get("official_exp1_version") == "no-hb-v1"
-            if not official or cfg.get("run_role") != "confirmatory":
-                continue  # Exp2, pilot and development runs can lie under the same root
+            metadata = json.loads(path.read_text())
+            cfg = metadata["resolved_config"]
+            # Exp2, pilot and development runs can lie under the same root. The earlier
+            # official campaign (f597ee9) has no official_exp1_version, only the project.
+            if (
+                metadata["identity"]["experiment"] != "exp1"
+                or cfg.get("run_role") != "confirmatory"
+                or cfg.get("project_name") != "echocritic_official_exp1"
+            ):
+                continue
             size = cfg["critic_num_blocks"], cfg["critic_hidden_dim"]
             critic = next((c for c, s in CRITICS.items() if s == size), None)
             cell = cfg["env_name"], critic, int(cfg["seed"])

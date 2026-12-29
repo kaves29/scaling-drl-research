@@ -50,12 +50,26 @@ dog-run, dog-trot, myo-pen-twirl, humanoid-run; D2W512 and D4W1536; seeds 1-3: 2
 New runs use the official Exp1 training settings with probes, fork and critic measurements
 off, `run_role=dev`, W&B project `echocritic_exp3_online` (offline by default).
 
+## Where the Exp1 runs are (Delta, read by the local agent on 29 December 2026)
+
+All 24 cells are on Delta. `--runs` takes these three folders:
+
+- dog-run, humanoid-run, myo-pen-twirl (18 cells, source `f597ee9`):
+  `/projects/biqc/skaveti1/exp96/campaign_owner_f597ee9_20261019T230748Z/campaign/checkpoints/exp1`
+- dog-trot D2W512:
+  `/work/hdd/biqc/skaveti1/echocritic_official_exp1_small_retry1_20261105_22e1666`
+- dog-trot D4W1536:
+  `/work/hdd/biqc/skaveti1/echocritic_official_exp1_large_nofork_20261105_d12ae8b`
+
+A tiny run made with the `f597ee9` code loads and matches its saved evaluation on CPU.
+NRP refused new jobs that day for low account utilization.
+
 ## Delta
 
 From a clean checkout of the approved commit, with the usual site flags:
 
 ```bash
-sbatch --array=0-23 main/infra/delta/exp3_online.sbatch "$REPO" "$PYTHON" "$RESULTS" "$SHA" exam-exp1 --runs "$SMALL_ROOT" "$LARGE_ROOT" "$LARGE_RECOVERY_ROOT"
+sbatch --array=0-23 main/infra/delta/exp3_online.sbatch "$REPO" "$PYTHON" "$RESULTS" "$SHA" exam-exp1 --runs "$EXP96_EXP1_ROOT" "$SMALL_ROOT" "$LARGE_ROOT"
 ```
 
 ```bash
