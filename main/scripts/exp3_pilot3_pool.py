@@ -39,6 +39,8 @@ def stage_parents(stage):
 
 
 class Pool:
+    MODULE = "experiments.exp12.exp3_pilot3_tests"  # the program one task runs
+
     def __init__(self, args):
         self.args = args
         self.parents = args.parents or stage_parents(args.stage)
@@ -177,7 +179,7 @@ class Pool:
             return
         parent, test = task
         slots, workers = self.args.slots[test]
-        command = [sys.executable, "-B", "-m", "experiments.exp12.exp3_pilot3_tests"]
+        command = [sys.executable, "-B", "-m", self.MODULE]
         command += ["--stage", test, "--run-dir", str(self.args.exp2_results / parent)]
         command += ["--exp2-commit", self.args.exp2_commit]
         command += ["--results", str(self.output), "--workers", str(workers)]

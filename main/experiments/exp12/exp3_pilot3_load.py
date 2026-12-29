@@ -49,6 +49,9 @@ class Parent:
     reward_scale: float
     saved_eval_returns: list
     provenance: dict
+    # Pilot 4: the run's own (active) critic and the rest of the replay.
+    reference_critic: object = None
+    replay: dict = None  # actions, rewards, terminateds, next_observations (raw)
 
 
 def compose_official_config(identity):
@@ -156,7 +159,16 @@ def load_parent(run_dir, expected_commit):
     )
     with np.load(state / "buffer.npz", allow_pickle=False) as replay:
         observations = replay["observations"]
+        names = ("actions", "rewards", "terminateds", "next_observations")
+        rest = {name: replay[name] for name in names}
     require(np.all(np.isfinite(observations)), "nonfinite replay observations")
+    require(
+        all(
+            len(x) == len(observations) and np.all(np.isfinite(x))
+            for x in rest.values()
+        ),
+        "replay arrays differ in length or are nonfinite",
+    )
 
     env = _make_one_env(**env_args(cfg))
     try:
@@ -243,4 +255,6 @@ def load_parent(run_dir, expected_commit):
             "files_sha256": files,
             "actor_matches_last_diagnostic": verified,
         },
+        reference_critic=sac.critic,
+        replay=rest,
     )
