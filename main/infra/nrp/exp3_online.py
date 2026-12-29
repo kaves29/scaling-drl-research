@@ -24,6 +24,8 @@ spec:
   completions: $PODS
   parallelism: $PARALLEL
   backoffLimitPerIndex: 6
+  # Two writers on one state folder destroyed a checkpoint on CephFS before.
+  podReplacementPolicy: Failed
   template:
     spec:
       restartPolicy: Never
