@@ -22,7 +22,7 @@ def render(kind, sha, pvc, products, namespace, entity):
     if gpus and not products:
         raise SystemExit("GPU pods need --products")
     text = string.Template((Path(__file__).parent / "job.yaml").read_text()).substitute(
-        NAME=f"app-{kind}", NAMESPACE=namespace, SHA=sha, PVC=pvc, SCRIPT=script, PODS=pods, GPUS=gpus,
+        NAME=f"app-{kind.replace('_', '-')}", NAMESPACE=namespace, SHA=sha, PVC=pvc, SCRIPT=script, PODS=pods, GPUS=gpus,
         CPU=cpu, MEM=mem, STUDIES=studies, WANDB_ENTITY=entity, JOB_COMPLETION_INDEX="$JOB_COMPLETION_INDEX",
     )
     if gpus:
