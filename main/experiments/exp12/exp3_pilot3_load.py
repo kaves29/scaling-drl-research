@@ -110,6 +110,14 @@ def _critic(cfg, architecture, params, obs_dim, action_dim):
     )
 
 
+def allow_gpu_checkpoints():
+    """Orbax 0.5.3 looks the saving GPU up by name and fails on a host without it."""
+    type_handlers._deserialize_sharding_from_json_string.device_map = {
+        **{f"cuda:{i}": jax.devices()[0] for i in range(8)},
+        **{str(device): device for device in jax.local_devices()},
+    }
+
+
 def load_parent(run_dir, expected_commit):
     """Refuse anything but a complete run whose saved identity and hashes agree."""
     run_dir = Path(run_dir).resolve()
@@ -201,11 +209,7 @@ def load_parent(run_dir, expected_commit):
         identity["reference_regime"].removeprefix("reference_")
     ]
     agent = create_agent(*spaces, agent_cfg)
-    # Saved from a GPU; Orbax 0.5.3 looks that device up by name and fails without one.
-    type_handlers._deserialize_sharding_from_json_string.device_map = {
-        **{f"cuda:{i}": jax.devices()[0] for i in range(8)},
-        **{str(device): device for device in jax.local_devices()},
-    }
+    allow_gpu_checkpoints()
     agent.load_checkpoint(str(state))
     rms = agent.obs_rms
     # Training updates the statistics once per interaction after the first.

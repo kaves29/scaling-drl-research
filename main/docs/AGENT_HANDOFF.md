@@ -1,5 +1,14 @@
 # Shared agent handoff
 
+## Experiment 3 online pilot: the equal-step exam (29 December 2026)
+
+Does a larger critic give its own actor worse action advice in online training?
+[Design, commands and limits](exp3_online_exam.md). dog-run, dog-trot, myo-pen-twirl and
+humanoid-run (control), D2W512 and D4W1536, seeds 1-3; finished Exp1 runs first, then new
+runs with snapshots. Delta: `infra/delta/exp3_online.sbatch`; NRP:
+`infra/nrp/exp3_online.py`. Engineering evidence is CPU only (tiny dog-run and
+myo-pen-twirl runs). No GPU run, no real Exp1 state, no job submitted.
+
 ## Experiment 3 Pilot 3: critic size, line and brakes (25 December 2026)
 
 Go/no-go pilot on finished official Exp2 runs. [Design](exp3_pilot3_design.md),
