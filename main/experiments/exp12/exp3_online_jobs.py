@@ -27,6 +27,8 @@ MAIN = Path(__file__).resolve().parents[2]
 ENVIRONMENTS = ("dog-run", "dog-trot", "myo-pen-twirl", "humanoid-run")
 SEEDS = (1, 2, 3)
 CELLS = tuple(itertools.product(ENVIRONMENTS, CRITICS, SEEDS))
+# The second name is the earlier official campaign (f597ee9), reused by Experiment 1.
+EXP1_PROJECTS = ("echocritic_official_exp1", "echocritic_method_c_ten_96")
 
 
 def name(cell):
@@ -44,12 +46,11 @@ def find_runs(roots):
                 continue
             metadata = json.loads(path.read_text())
             cfg = metadata["resolved_config"]
-            # Exp2, pilot and development runs can lie under the same root. The earlier
-            # official campaign (f597ee9) has no official_exp1_version, only the project.
+            # Exp2, pilot and development runs can lie under the same root.
             if (
                 metadata["identity"]["experiment"] != "exp1"
                 or cfg.get("run_role") != "confirmatory"
-                or cfg.get("project_name") != "echocritic_official_exp1"
+                or cfg.get("project_name") not in EXP1_PROJECTS
             ):
                 continue
             size = cfg["critic_num_blocks"], cfg["critic_hidden_dim"]

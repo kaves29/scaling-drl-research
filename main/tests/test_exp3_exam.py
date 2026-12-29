@@ -52,6 +52,7 @@ def test_cells_snapshots_and_run_search(tmp_path):
         ("a/b", "confirmatory", "exp1"),
         ("c", "dev", "exp1"),
         ("d", "confirmatory", "exp2"),
+        ("e", "confirmatory", "exp1"),
     ):
         run = tmp_path / folder
         run.mkdir(parents=True)
@@ -64,10 +65,15 @@ def test_cells_snapshots_and_run_search(tmp_path):
             project_name=project,
             run_role=role,
         )
+        if folder == "e":  # the earlier campaign, another seed
+            config |= dict(seed=3, project_name="echocritic_method_c_ten_96")
         metadata = {"resolved_config": config, "identity": {"experiment": experiment}}
         (run / "run_metadata.json").write_text(json.dumps(metadata))
     found = exp3_online_jobs.find_runs([tmp_path])
-    assert found == {("dog-run", "D4W1536", 2): tmp_path / "a/b"}
+    assert found == {
+        ("dog-run", "D4W1536", 2): tmp_path / "a/b",
+        ("dog-run", "D4W1536", 3): tmp_path / "e",
+    }
 
 
 def test_runner_reports_failure_and_resume(tmp_path):

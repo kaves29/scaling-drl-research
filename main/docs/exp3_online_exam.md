@@ -54,7 +54,8 @@ off, `run_role=dev`, W&B project `echocritic_exp3_online` (offline by default).
 
 All 24 cells are on Delta. `--runs` takes these three folders:
 
-- dog-run, humanoid-run, myo-pen-twirl (18 cells, source `f597ee9`):
+- dog-run, humanoid-run, myo-pen-twirl (18 cells, source `f597ee9`, project
+  `echocritic_method_c_ten_96`):
   `/projects/biqc/skaveti1/exp96/campaign_owner_f597ee9_20261019T230748Z/campaign/checkpoints/exp1`
 - dog-trot D2W512:
   `/work/hdd/biqc/skaveti1/echocritic_official_exp1_small_retry1_20261105_22e1666`
