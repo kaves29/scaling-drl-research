@@ -91,8 +91,23 @@ python -m experiments.exp12.exp3_exam_report "$RESULTS/exams/exp1" --csv exam_ex
 
 Check first: `load_ok` (the reloaded actor scores like its own saved evaluation).
 
+## Rehearsed on CPU (29 December 2026)
+
+- Delta script, all three modes, real D2W512 and actor sizes, short training budget, with a
+  stand-in `nvidia-smi` and a hand-labelled copy of that run as the "Exp1" parent.
+- NRP pod commands for `exam-exp1`: real clone and checkout of the pushed commit, then the same
+  script, with stand-ins for `apt-get`, the virtual environment and the GPU check.
+- The GPU package set resolves for Linux x86_64 and Python 3.12.
+
+## First test on a cluster (needs the owner's approval)
+
+One task: Delta `--array=0` with `exam-exp1` (dog-run D2W512 seed 1). It passes if the job exits
+0, the result has `matches_saved_eval: true`, and the log shows no CPU fallback warning. Note the
+run time and peak GPU memory before submitting the other 23. On NRP, set `completions` and
+`parallelism` to 1 in the rendered YAML.
+
 ## Not checked
 
-No GPU run and no real Exp1 state: tested on CPU with tiny dog-run and myo-pen-twirl runs.
-GPU time and memory are unmeasured. Start with one task (`--array=0`) before the whole array. Whether all 24 Exp1
+No GPU run, no real Exp1 state, no cluster scheduling, volumes, package install or EGL.
+D4W1536 has not been loaded here. GPU time and memory are unmeasured. Whether all 24 Exp1
 states are still on disk is unknown; `files` reports the missing ones.
