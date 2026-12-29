@@ -24,7 +24,7 @@ SMALL = [
 ]
 
 
-def make(info="privileged", seeds=(101,), extra=()):
+def make(info="privileged_obs", seeds=(101,), extra=()):
     cfg = config.compose(overrides=[*SMALL, f"info={info}", f"seeds=[{','.join(map(str, seeds))}]", *extra])
     rng = np.random.default_rng(0)
     f = lambda *shape: jnp.asarray(rng.random(shape), jnp.float32)
@@ -124,14 +124,15 @@ def test_no_leak(info):
     }
     observed = {"goal_rel", "odometry", "scan", "rssi", "rssi_mask"}
     truth = {"pose", "velocity", "goal", "base", "friction", "radio", "obstacles"}
-    assert reads["actor"] == (truth if info == "oracle" else observed)
+    everything = observed | truth
+    assert reads["actor"] == (everything if info == "oracle_obs" else observed)
     assert (
         reads["critic"]
         == {
             "symmetric": observed,
-            "privileged": truth,
-            "oracle": truth,
-            "privileged_history": truth | {"rssi", "rssi_mask"},
+            "privileged_obs": everything - {"rssi", "rssi_mask"},  # the pilot's fault: it once read truth only
+            "privileged_history_obs": everything,
+            "oracle_obs": everything,
         }[info]
     )
 
@@ -149,13 +150,13 @@ def test_normalizer_matches_core():
 
 def test_updates_equal_the_core_update():
     """The learner's 8 updates equal 8 calls of the core _sac_update with core networks on sliced inputs."""
-    cfg, features, maps, learner = make("privileged")
+    cfg, features, maps, learner = make("privileged_obs")
     s = agent.take(filled(learner, (101,)), 0)
     s = s.replace(
         churn_reference=learner._reference(s, 1, 0, CAPACITY, 8), kl_reference=learner._reference(s, 5, 0, CAPACITY, 8)
     )
     new, info = jax.jit(learner._update, static_argnums=(1, 2, 3))(s, 4, 0, CAPACITY)
-    (a0, a1), (c0, c1) = features.inputs("privileged")
+    actor_view, critic_view = features.inputs("privileged_obs")
     batches = learner.batches(s, jax.random.fold_in(jax.random.fold_in(s.data_key, agent.BATCH), 4), (8, 8), CAPACITY)
 
     # Core networks take one observation, so give the actor and critic their own through a core-class pair.
@@ -163,24 +164,23 @@ def test_updates_equal_the_core_update():
 
     class View(flax.linen.Module):
         inner: flax.linen.Module
-        a: int
-        b: int
+        columns: tuple
 
         @flax.linen.compact
         def __call__(self, observations, *args, **kw):
-            return self.inner(observations[:, self.a : self.b], *args, **kw)
+            return self.inner(observations[:, np.array(self.columns)], *args, **kw)
 
     core_actor = SACActor("residual", 1, 8, 2, jnp.float32)
     core_critic = SACClippedDoubleCritic("residual", 1, 16, jnp.float32)
     wrap = lambda net, view: net.replace(
-        network_def=View({"a": core_actor, "c": core_critic}[view[0]], *view[1]),
+        network_def=View({"a": core_actor, "c": core_critic}[view[0]], view[1]),
         params={"inner": net.params},
         opt_state=net.tx.init({"inner": net.params}) if net.tx else None,
     )
     actor, critic, target = (
-        wrap(s.actor, ("a", (a0, a1))),
-        wrap(s.critic, ("c", (c0, c1))),
-        wrap(s.target_critic, ("c", (c0, c1))),
+        wrap(s.actor, ("a", actor_view)),
+        wrap(s.critic, ("c", critic_view)),
+        wrap(s.target_critic, ("c", critic_view)),
     )
     rng, temperature, losses = s.rng, s.temperature, []
     for i in range(8):
@@ -215,14 +215,14 @@ def test_symmetric_networks_are_the_core_initialisation():
 
     cfg, features, *_ = make("symmetric")
     _, actor, critic, target, temperature = agent.init_networks(cfg, features, 101)
-    core = _init_sac_networks(features.inputs("symmetric")[0][1], 2, agent.sac_config(cfg, 101))
+    core = _init_sac_networks(len(features.inputs("symmetric")[0]), 2, agent.sac_config(cfg, 101))
     for ours, theirs in zip((actor, critic, target, temperature), core[1:5]):
         close(ours.params, theirs.params)
 
 
 def test_vmapped_seeds_match_single_seeds():
     def run(seeds):
-        cfg, _, _, learner = make("privileged_history", seeds)
+        cfg, _, _, learner = make("privileged_history_obs", seeds)
         s = filled(learner, seeds)
         s = s.replace(
             churn_reference=learner.churn_reference(s, 0, CAPACITY), kl_reference=learner.kl_reference(s, 0, CAPACITY)

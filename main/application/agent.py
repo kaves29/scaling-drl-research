@@ -1,7 +1,7 @@
 """Asymmetric SimBa-SAC on the core study's networks and update rule, for several seeds at once.
 
 Nothing of the core algorithm is re-implemented: the networks are SACActor / SACClippedDoubleCritic
-reading a slice of one observation vector, and every update is sac_agent._update_sac_networks_scan.
+reading columns of one observation vector, and every update is sac_agent._update_sac_networks_scan.
 The compiled insert -> sample -> update -> act step follows the on-device replay pattern of PureJaxRL and
 Flashbax (Apache-2.0); no code is copied.
 """
@@ -32,21 +32,21 @@ BATCH, EXPLORE, EPISODES, NOISE, KL_REFERENCE, FIT, ACT, SCRAMBLE = range(1, 9) 
 
 
 class SlicedActor(SACActor):
-    """SACActor that reads observations[..., view[0]:view[1]]."""
+    """SACActor that reads the columns `view` of the observations."""
 
-    view: Tuple[int, int] = (0, 0)
+    view: Tuple[int, ...] = ()
 
     def __call__(self, observations, temperature=1.0):
-        return super().__call__(observations[..., slice(*self.view)], temperature)
+        return super().__call__(observations[..., np.array(self.view)], temperature)
 
 
 class SlicedCritic(SACClippedDoubleCritic):
-    """SACClippedDoubleCritic that reads observations[..., view[0]:view[1]]."""
+    """SACClippedDoubleCritic that reads the columns `view` of the observations."""
 
-    view: Tuple[int, int] = (0, 0)
+    view: Tuple[int, ...] = ()
 
     def __call__(self, observations, actions):
-        return super().__call__(observations[..., slice(*self.view)], actions)
+        return super().__call__(observations[..., np.array(self.view)], actions)
 
 
 class Normalizer(NamedTuple):
@@ -99,9 +99,8 @@ def init_networks(cfg, features, seed):
     if not c.critic_use_cdq or c.mixed_precision:
         raise ValueError("the application study uses clipped double critics and FP32")
     actor_view, critic_view = features.inputs(cfg.info)
-    width = lambda view: view[1] - view[0]
-    rng, actor, *_ = _init_sac_networks(width(actor_view), ACTION_DIM, c)
-    _, _, critic, target, temperature, *_ = _init_sac_networks(width(critic_view), ACTION_DIM, c)
+    rng, actor, *_ = _init_sac_networks(len(actor_view), ACTION_DIM, c)
+    _, _, critic, target, temperature, *_ = _init_sac_networks(len(critic_view), ACTION_DIM, c)
     fields = lambda d: {k: getattr(d, k) for k in ("block_type", "num_blocks", "hidden_dim", "dtype")}
     actor = actor.replace(network_def=SlicedActor(**fields(actor.network_def), action_dim=ACTION_DIM, view=actor_view))
     sliced = SlicedCritic(**fields(critic.network_def), view=critic_view)

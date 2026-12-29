@@ -44,7 +44,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--seeds", type=int, required=True)
     parser.add_argument("--critic", default="D2W512")
-    parser.add_argument("--info", default="privileged_history", choices=config.INFO_TYPES)
+    parser.add_argument("--info", default="privileged_history_obs", choices=config.INFO_TYPES)
     parser.add_argument("--steps", type=int, default=200)
     parser.add_argument("--synthetic", action="store_true")
     parser.add_argument("--overrides", action="append", default=[])

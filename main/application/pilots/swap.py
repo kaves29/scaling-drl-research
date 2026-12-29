@@ -109,7 +109,7 @@ def fit(trainer):
 
 def run(args):
     cfg = config.compose(args["config_name"], args["overrides"], args["config_path"])
-    if cfg.swap is None or cfg.info == "oracle":
+    if cfg.swap is None or cfg.info == "oracle_obs":
         raise ValueError("app_swap needs a Pilot 3 config (app/pilot3) and a symmetric or privileged critic")
     with session(cfg) as opened:
         if opened is None:

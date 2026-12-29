@@ -1,10 +1,13 @@
 """Compact rover states -> network inputs, on the learner's device.
 
-One observation vector holds everything, ordered so that each network's input is one contiguous slice:
+One observation vector holds everything; each network reads a set of its columns:
 
     [ goal_rel | odometry | scan | rssi | rssi_mask ][ pose | velocity | goal | base | friction | radio | obstacles ]
-      <------------- actor / symmetric critic ----->  <------------------ true state (privileged critic) --------->
-                             <-- history --><--------------------- privileged + history critic ------------------->
+      <------------- actor / symmetric critic ----->  <----------------------- true state ---------------------->
+
+Every critic with the true state also reads the sensors: the privileged one without the RSSI history, the
+privileged + history one and the oracle (actor and critic) with everything. A critic that reads the true state
+only must work out the goal direction and the walls from coordinates and maps, and taught far worse in the pilot.
 """
 
 from typing import NamedTuple
@@ -81,14 +84,14 @@ class Features:
         self.dim = start
 
     def inputs(self, info):
-        """((start, stop) of the actor's input, (start, stop) of the critic's input)."""
-        observed, truth = (0, self.channels["pose"][0]), (self.channels["pose"][0], self.dim)
-        with_history = (self.channels["rssi"][0], self.dim)
+        """(columns the actor reads, columns the critic reads)."""
+        history, truth = self.channels["rssi"][0], self.channels["pose"][0]
+        observed, everything = tuple(range(truth)), tuple(range(self.dim))
         return {
             "symmetric": (observed, observed),
-            "privileged": (observed, truth),
-            "privileged_history": (observed, with_history),
-            "oracle": (truth, truth),
+            "privileged_obs": (observed, (*range(history), *range(truth, self.dim))),
+            "privileged_history_obs": (observed, everything),
+            "oracle_obs": (everything, everything),
         }[info]
 
     def _ids(self, state):

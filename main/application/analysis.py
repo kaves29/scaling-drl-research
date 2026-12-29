@@ -15,7 +15,7 @@ import pandas as pd
 from rliable import metrics as rl_metrics
 
 from analysis.exp1_analysis import interval_estimate
-from application.config import OFFICIAL_SEEDS
+from application.config import INFO_TYPES, OFFICIAL_SEEDS
 from application.logging import DONE
 from application.layouts import ENVIRONMENTS
 from utils.run_metadata import RUN_METADATA_FILENAME, check_runs_comparable
@@ -45,9 +45,9 @@ OUTCOMES = {
 # Colour follows the information type everywhere (reference palette slots 1-3); the oracle is a grey reference line.
 INFO = {
     "symmetric": ("Symmetric", "#257de0", "-"),
-    "privileged": ("Privileged", "#f47230", "-"),
-    "privileged_history": ("Privileged + history", "#00b894", "-"),
-    "oracle": ("Oracle", "#666666", "--"),
+    "privileged_obs": ("Privileged", "#f47230", "-"),
+    "privileged_history_obs": ("Privileged + history", "#00b894", "-"),
+    "oracle_obs": ("Oracle", "#666666", "--"),
 }
 INK, MUTED, GRID = "#191919", "#666666", "#e7e7e7"
 
@@ -61,7 +61,8 @@ def load(root, project, seeds, allow_incomplete=False, comparable=True):
     for path in sorted((Path(root) / project).glob(f"*/{RUN_METADATA_FILENAME}")):
         meta = json.loads(path.read_text())
         identity = meta["identity"]
-        if identity["seed"] not in seeds or not ((path.parent / DONE).exists() or allow_incomplete):
+        done = (path.parent / DONE).exists() or allow_incomplete
+        if identity["info"] not in INFO_TYPES or identity["seed"] not in seeds or not done:  # old critic inputs: skipped
             continue
         lines = [json.loads(x) for x in (path.parent / "metrics.jsonl").read_text().splitlines()]
         if not lines:
@@ -152,11 +153,11 @@ def development(root, out):
 def gap_closed(final):
     """(R_info - R_symmetric) / (R_oracle - R_symmetric) from seed means; empty where the oracle is not better."""
     means = final.groupby(["architecture", "environment", "info"])["eval/avg_return"].mean().unstack("info")
-    if not {"symmetric", "oracle"} <= set(means):
+    if not {"symmetric", "oracle_obs"} <= set(means):
         return pd.DataFrame()
-    room = (means.oracle - means.symmetric).where(lambda x: x > 0)
-    out = means.assign(oracle_minus_symmetric=means.oracle - means.symmetric)
-    for info in ("privileged", "privileged_history"):
+    room = (means.oracle_obs - means.symmetric).where(lambda x: x > 0)
+    out = means.assign(oracle_minus_symmetric=means.oracle_obs - means.symmetric)
+    for info in ("privileged_obs", "privileged_history_obs"):
         if info in means:
             out[f"gap_closed_{info}"] = (means[info] - means.symmetric) / room
     return out.reset_index()

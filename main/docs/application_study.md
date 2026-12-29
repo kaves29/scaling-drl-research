@@ -13,14 +13,29 @@ The code is separate from the core experiments. It lives in `application/`, `con
 | Study | Runs | What changes |
 |---|---|---|
 | Experiment 1 | 450 | 3 critic sizes x 3 critic inputs x 10 seeds x 5 environments |
-| Oracle (part of Experiment 1) | 150 | actor and critic both see the true state; 3 sizes x 10 seeds x 5 environments |
+| Oracle (part of Experiment 1) | 150 | actor and critic see the true state and the sensors; 3 sizes x 10 seeds x 5 environments |
 | Pilot 1, knowledge ledger | 0 new | reads finished Experiment 1 runs, seeds 1-3 |
 | Pilot 2, aliasing sweep | 120 | 4 or 1 RSSI readings instead of 10 |
 | Pilot 3, critic swap | 180 short | fresh critic for an actor taken at 50% of its training |
 
-Critic inputs: `symmetric` (what the actor sees), `privileged` (true state only), `privileged_history` (true state plus the
-actor's RSSI history). Every setting is in `configs/app/base.yaml`, with a comment on where the value comes from.
+Critic inputs: `symmetric` (what the actor sees), `privileged_obs` (true state plus goal direction, odometry and range
+scan), `privileged_history_obs` (the same plus the actor's RSSI history). The oracle (`oracle_obs`) gives the actor and
+the critic all of it. Every setting is in `configs/app/base.yaml`, with a comment on where the value comes from.
 "start" means: a first value that the owner may change.
+
+### Critic inputs changed on 29 December 2026
+
+The build plan gave the privileged critic and the oracle the true state only, so they had to work out the goal
+direction and the walls from coordinates and map crops. They now read the sensors too. Runs named `_privileged`,
+`_privileged_history` and `_oracle` used the old inputs: do not mix them with the `_obs` runs. The symmetric critic's
+inputs did not change, so its finished runs stay valid.
+
+Run `input_check` first (12 runs). If it closes the gap, run `exp1_obs`, `oracle_obs` and `pilot2_obs`; they skip
+every finished run. Each job needs the owner's approval.
+
+```bash
+python scripts/app/nrp/render.py input_check --sha SHA --pvc NAME --products MODELS --entity ENTITY
+```
 
 ## Set up
 
@@ -109,7 +124,7 @@ cannot be compared, because the reward itself changes. The owner picks the pair;
 **7. Experiment 1 and the oracle.**
 
 ```bash
-for study in exp1 oracle; do
+for study in exp1_obs oracle_obs; do
   $PYTHON scripts/app/manifest.py build --study $study --out /abs/jobs/$study.jsonl \
     --overrides assets_root=/abs/assets --overrides results_root=/abs/results
 done
@@ -118,7 +133,7 @@ done
 `build` stops if the study does not have exactly its number of runs. Then submit.
 
 - **NRP:** `scripts/app/nrp/render.py` writes the jobs, in this order: `assets` (CPU), `bench` (1 GPU: preflight, then the
-  planned processes per GPU), then `exp1` (10 pods x 1 GPU, Experiment 1 and the oracle), `pilot2`, and `pilots13` after
+  planned processes per GPU), then `exp1` (studies `exp1_obs` and `oracle_obs`, 10 pods x 1 GPU), `pilot2`, and `pilots13` after
   Experiment 1 seeds 1-3 are done. Every pod clones the given commit, installs the environment and runs one shared queue
   on the volume. Each pod needs `--products` with as much GPU memory as the benchmark GPU or more. Give the volume 2.5 TB
   (all studies need about 2.2 TB). `render.py` needs `--sha --pvc --entity`, and W&B reads the secret `echocritic-wandb`.
@@ -133,7 +148,7 @@ D2W512 and D4W1536 runs, `pilot1` those two sizes with all four inputs, both for
 **9. Check and analyse.**
 
 ```bash
-$PYTHON scripts/app/manifest.py status --jobs /abs/jobs/exp1.jsonl --verbose
+$PYTHON scripts/app/manifest.py status --jobs /abs/jobs/exp1_obs.jsonl --verbose
 $PYTHON -m application.analysis --results-root /abs/results --out /abs/analysis
 ```
 

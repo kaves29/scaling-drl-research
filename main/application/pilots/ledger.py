@@ -57,9 +57,8 @@ def ledger(cfg, critic, seed, assets):
         final[info] = last["eval/avg_return"]
         out[f"{info}/return"] = final[info]
         out[f"{info}/success"] = last["eval/avg_success"]
-        if info != "oracle":  # the oracle's actor has no RSSI history
-            out[f"{info}/scramble_drop"] = final[info] - last["eval_scrambled/avg_return"]
-    for info in ("privileged", "privileged_history", "oracle"):
+        out[f"{info}/scramble_drop"] = final[info] - last["eval_scrambled/avg_return"]
+    for info in config.INFO_TYPES[1:]:
         out[f"{info}/return_minus_symmetric"] = final[info] - final["symmetric"]
     return out
 

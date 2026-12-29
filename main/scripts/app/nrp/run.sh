@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One GPU pod of a study queue. STUDIES="exp1 oracle"; the job files are built once, by whichever pod is first.
+# One GPU pod of a study queue. STUDIES="exp1_obs oracle_obs"; the job files are built once, by whichever pod is first.
 set -euo pipefail
 source scripts/app/nrp/bootstrap.sh app
 export XLA_PYTHON_CLIENT_PREALLOCATE=false EXP12_JAX_CACHE_ROOT=/data/app-study/jax_cache

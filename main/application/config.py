@@ -11,7 +11,9 @@ from utils.paths import config_root, results_path
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "configs"
 OFFICIAL_SEEDS = range(1, 11)
-INFO_TYPES = ("symmetric", "privileged", "privileged_history", "oracle")
+# The "_obs" critics read the sensors as well as the true state. Runs named without it (before 29 December 2026)
+# read the true state only; the new names keep the two apart.
+INFO_TYPES = ("symmetric", "privileged_obs", "privileged_history_obs", "oracle_obs")
 
 
 def compose(config_name="app/base", overrides=(), config_path=None):

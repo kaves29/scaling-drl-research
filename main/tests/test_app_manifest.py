@@ -25,7 +25,7 @@ PLAN = OmegaConf.to_container(OmegaConf.load(config.CONFIG_DIR / "app" / "studie
 
 @pytest.mark.parametrize(
     "study,runs",
-    [("exp1", 450), ("oracle", 150), ("pilot2", 120), ("pilot3", 180), ("reward_sweep", 36), ("length_check", 20)],
+    [("exp1_obs", 450), ("oracle_obs", 150), ("pilot2_obs", 120), ("input_check", 12), ("pilot3", 180), ("reward_sweep", 36), ("length_check", 20)],
 )
 @pytest.mark.parametrize("k", [1, 4])
 def test_counts_and_uniqueness(study, runs, k):
@@ -40,6 +40,8 @@ def test_counts_and_uniqueness(study, runs, k):
 def test_every_condition_composes_to_its_own_run():
     names, projects = set(), set()
     for study in PLAN["studies"]:
+        if study == "input_check":  # a first part of exp1_obs and oracle_obs on purpose
+            continue
         for job in manifest.study_jobs(PLAN, study, {c: 10 for c in PLAN["seeds_per_process"]})[::7]:
             cfg = config.compose(job["config"], job["overrides"])
             assert list(cfg.seeds) == job["seeds"]
@@ -241,3 +243,15 @@ def test_a_marker_holds_off_another_pod_until_it_is_stale(tmp_path, monkeypatch)
 
     manifest.work([job], [0], start)
     assert manifest.complete(job) and not other.exists()
+
+
+def test_input_check_runs_are_part_of_the_full_studies():
+    check = {p for job in manifest.study_jobs(PLAN, "input_check", {"D2W512": 1}) for p in manifest.run_dirs(job)}
+    full = {
+        p
+        for study in ("exp1_obs", "oracle_obs")
+        for job in manifest.study_jobs(PLAN, study, {c: 1 for c in PLAN["seeds_per_process"]})
+        if job["critic"] == "D2W512"
+        for p in manifest.run_dirs(job)
+    }
+    assert len(check) == 12 and check <= full

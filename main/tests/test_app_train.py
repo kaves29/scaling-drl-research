@@ -66,7 +66,7 @@ def rows(cfg, seed):
 
 def test_train_crash_resume_and_outputs(tmp_path, monkeypatch):
     monkeypatch.setenv("WANDB_DIR", str(tmp_path))
-    args = arguments(tmp_path, "info=privileged_history", "history=4")
+    args = arguments(tmp_path, "info=privileged_history_obs", "history=4")
     cfg = config.compose(args["config_name"], args["overrides"], args["config_path"])
     advance, seen = train.AppTrainer.advance, {}
 
@@ -104,7 +104,7 @@ def test_train_crash_resume_and_outputs(tmp_path, monkeypatch):
         assert [x["transitions"] for x in log] == list(range(0, 801, 80))
         assert (run / "DONE").exists()
         meta = json.loads((run / "run_metadata.json").read_text())
-        assert len(meta["launches"]) == 2 and meta["identity"]["info"] == "privileged_history"
+        assert len(meta["launches"]) == 2 and meta["identity"]["info"] == "privileged_history_obs"
         check = [x for x in log if "probe/check_index" in x]
         assert [x["probe/check_index"] for x in check] == [1, 2, 3, 4, 5]
         last = log[-1]
@@ -144,7 +144,7 @@ def test_train_crash_resume_and_outputs(tmp_path, monkeypatch):
     assert len(rows(cfg, 101)) == 11
 
     # One seed in its own process: the validation set V comes from the files of seed 102.
-    alone = arguments(tmp_path, "info=privileged_history", "history=4", "seeds=[103]")
+    alone = arguments(tmp_path, "info=privileged_history_obs", "history=4", "seeds=[103]")
     train.run(alone)
     last = rows(cfg, 103)[-1]
     assert last["supplementary/validation_seed"] == 102 and np.isfinite(last["supplementary/gap1"])

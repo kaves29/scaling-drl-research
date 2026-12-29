@@ -24,7 +24,7 @@ PROBE = [
 ]  # the real 1e5 turns float rounding (vmap or not) into 1e-2 rad of target phase
 
 
-def setup(info="privileged_history", seeds=(101, 102)):
+def setup(info="privileged_history_obs", seeds=(101, 102)):
     cfg, features, maps, learner = make(info, seeds, PROBE)
     return cfg, features, learner, diagnostics.Diagnostics(cfg, features, learner), filled(learner, seeds)
 
@@ -114,17 +114,17 @@ def test_heldout_metrics():
 
 
 def test_plasticity_equals_core_probe():
-    cfg, features, learner, diag, s = setup("privileged")
+    cfg, features, learner, diag, s = setup("privileged_obs")
     fresh = jax.tree.map(lambda x: x[::-1], s.critic.params)  # any other weights
     ours, raw = diag.plasticity(s, fresh, 2, CAPACITY)
 
     class Buffer:
         _num_in_buffer = CAPACITY
 
-    a, b = features.inputs("privileged")[1]
+    columns = np.array(features.inputs("privileged_obs")[1])
     for i, seed in enumerate((101, 102)):
         one = agent.take(s, i)
-        Buffer._observations = np.asarray(learner.normalized(one, one.replay["state"]))[:, a:b]
+        Buffer._observations = np.asarray(learner.normalized(one, one.replay["state"]))[:, columns]
         Buffer._actions = np.asarray(one.replay["action"])
         from experiments.exp12.twin import network_def
 
@@ -154,7 +154,7 @@ def test_ridge_r2():
     assert r2[0] > 0.999 and abs(r2[1]) < 0.1 and abs(r2[2]) < 0.1
 
 
-@pytest.mark.parametrize("info", ["symmetric", "privileged", "privileged_history", "oracle"])
+@pytest.mark.parametrize("info", ["symmetric", "privileged_obs", "privileged_history_obs", "oracle_obs"])
 def test_probes_teaching_and_shares(info):
     cfg, features, learner, diag, s = setup(info)
     r2 = diag._probes(s, 1, CAPACITY)
@@ -164,9 +164,9 @@ def test_probes_teaching_and_shares(info):
     assert all(np.isfinite(v).all() for v in r2.values())
     teach = diag._teach(s, 1, CAPACITY)
     seen = {k.rsplit("/", 1)[1] for k in teach if "q_change" in k}
-    a, b = features.inputs(info)[1]
-    assert seen == {n for n, (i, j) in features.channels.items() if a <= i and j <= b}
-    assert ("teaching/action_change/rssi_history" in teach) == (info != "oracle")
+    columns = set(features.inputs(info)[1])
+    assert seen == {n for n, (i, j) in features.channels.items() if set(range(i, j)) <= columns}
+    assert "teaching/action_change/rssi_history" in teach
     assert all(np.isfinite(v).all() for v in teach.values())
     shares = diag._shares(s, CAPACITY)
     end, r = np.asarray(s.replay["terminated"]) > 0, np.asarray(s.replay["reward"])
@@ -178,7 +178,7 @@ def test_teaching_in_chunks_equals_one_pass(monkeypatch):
     results = []
     for chunk in (1_024, 24):  # the pool of 64 in one pass; then in 24 + 24 + 16
         monkeypatch.setattr(diagnostics, "TEACHING_CHUNK", chunk)
-        cfg, features, learner, diag, s = setup("privileged")
+        cfg, features, learner, diag, s = setup("privileged_obs")
         results.append(diag._teach(s, 1, CAPACITY))
     assert set(results[0]) == set(results[1])
     for key, value in results[0].items():

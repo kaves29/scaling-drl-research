@@ -2,7 +2,7 @@
 # Application study on Delta: one Slurm array task = one GPU = one shard of a job file.
 # NOT submitted by anyone yet; the owner approves every submission. Submit from <checkout>/main:
 #   mkdir -p logs
-#   APP_ENV=/abs/env JOBS=/abs/jobs/exp1.jsonl WORKERS=1 sbatch --array=0-44 scripts/app/delta_job.sbatch
+#   APP_ENV=/abs/env JOBS=/abs/jobs/exp1_obs.jsonl WORKERS=1 sbatch --array=0-44 scripts/app/delta_job.sbatch
 # A task that hits the time limit resumes when the same array index is submitted again.
 #SBATCH --job-name=app_study
 #SBATCH --account=biqc-delta-gpu

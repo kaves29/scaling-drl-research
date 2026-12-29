@@ -229,8 +229,8 @@ class Diagnostics:
                 layer = name.removeprefix(prefix + "_").removesuffix("___call__")
                 if name.startswith(prefix) and "_" in layer and layer.count("_") == 1 and layer[0].isupper():
                     layers[f"{net}/{layer}"] = pick(jnp.asarray(value))
-        layers["actor/input"] = obs[:, slice(*self.features.inputs(self.cfg.info)[0])]
-        layers["critic/input"] = obs[:, slice(*self.critic_view)]
+        layers["actor/input"] = obs[:, np.array(self.features.inputs(self.cfg.info)[0])]
+        layers["critic/input"] = obs[:, np.array(self.critic_view)]
         with jax.default_matmul_precision("highest"):
             return {
                 f"{layer}/{name}": r2
@@ -250,15 +250,14 @@ class Diagnostics:
         q = values(obs, batch["action"])
         out = {"teaching/q_std": q.std()}
         for name, (a, b) in self.features.channels.items():
-            if self.critic_view[0] <= a and b <= self.critic_view[1]:
+            if set(range(a, b)) <= set(self.critic_view):
                 change = jnp.abs(values(scramble(a, b), batch["action"]) - q).mean()
                 out[f"teaching/q_change/{name}"] = change / (q.std() + 1e-8)
         first, last = self.features.channels["rssi"][0], self.features.channels["rssi_mask"][1]
         mean = lambda o: jnp.tanh(s.actor(observations=o).distribution.mean())
-        if self.cfg.info != "oracle":
-            out["teaching/action_change/rssi_history"] = jnp.linalg.norm(
-                mean(scramble(first, last)) - mean(obs), axis=-1
-            ).mean()
+        out["teaching/action_change/rssi_history"] = jnp.linalg.norm(
+            mean(scramble(first, last)) - mean(obs), axis=-1
+        ).mean()
         action = s.actor(observations=obs).sample(seed=k_action)
         slope = in_chunks(lambda o, a: jax.grad(lambda x: min_q(s.critic, o, x).sum())(a), obs, action)
         out["teaching/dq_da_norm"] = jnp.linalg.norm(slope, axis=-1).mean()
@@ -295,8 +294,8 @@ class Diagnostics:
     # ------------------------------------------------------------ plasticity
 
     def _probe_pool(self, s, index):
-        a, b = self.critic_view
-        return self.learner.normalized(s, s.replay["state"][index])[:, a:b], s.replay["action"][index]
+        columns = np.array(self.critic_view)
+        return self.learner.normalized(s, s.replay["state"][index])[:, columns], s.replay["action"][index]
 
     def plasticity(self, s, fresh_params, check, size):
         """The core probe (Lyle et al. 2023), each seed with its own pool, targets and minibatches."""

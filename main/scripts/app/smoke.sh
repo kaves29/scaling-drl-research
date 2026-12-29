@@ -27,9 +27,9 @@ app() {  # experiment, config, overrides...
   echo "[smoke] $experiment $config $*"
   "$PYTHON" run.py --experiment "$experiment" --config_name "$config" "${ROOTS[@]}" "${LAYOUTS[@]}" "${TOY_ARGS[@]}" "${extra[@]}"
 }
-for info in symmetric privileged privileged_history oracle; do app app_train app/exp1 "info=$info" critic_hidden_dim=16; done
+for info in symmetric privileged_obs privileged_history_obs oracle_obs; do app app_train app/exp1 "info=$info" critic_hidden_dim=16; done
 app app_train app/pilot2 history=1 critic_hidden_dim=16
-for info in symmetric privileged; do
+for info in symmetric privileged_obs; do
   app app_swap app/pilot3 "info=$info" critic_hidden_dim=32 num_env_steps=400 swap.source_critic=D1W16 swap.fit_updates=20
 done
 app app_ledger app/pilot1 'ledger.critics=[D1W16]'
