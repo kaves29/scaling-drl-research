@@ -97,6 +97,7 @@ Check first: `load_ok` (the reloaded actor scores like its own saved evaluation)
   stand-in `nvidia-smi` and a hand-labelled copy of that run as the "Exp1" parent.
 - NRP pod commands for `exam-exp1`: real clone and checkout of the pushed commit, then the same
   script, with stand-ins for `apt-get`, the virtual environment and the GPU check.
+- D4W1536 (dog-run, short training) saved, reloaded and examined.
 - The GPU package set resolves for Linux x86_64 and Python 3.12.
 
 ## First test on a cluster (needs the owner's approval)
@@ -109,5 +110,6 @@ run time and peak GPU memory before submitting the other 23. On NRP, set `comple
 ## Not checked
 
 No GPU run, no real Exp1 state, no cluster scheduling, volumes, package install or EGL.
-D4W1536 has not been loaded here. GPU time and memory are unmeasured. Whether all 24 Exp1
-states are still on disk is unknown; `files` reports the missing ones.
+GPU time and memory are unmeasured. W&B shows a finished Exp1 run for all 24
+cells (read 29 December 2026); dog-run seed 1 (both sizes) is listed twice with identical final
+returns. Whether the states are still on disk is unknown; `files` reports the missing ones.

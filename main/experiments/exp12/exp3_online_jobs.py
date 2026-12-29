@@ -52,7 +52,10 @@ def find_runs(roots):
             if cell not in CELLS:
                 continue
             if found.setdefault(cell, run_dir) != run_dir:
-                raise SystemExit(f"two finished runs of {name(cell)}: narrow --runs")
+                raise SystemExit(
+                    f"two finished runs of {name(cell)}: {found[cell]} and {run_dir}; "
+                    "narrow --runs"
+                )
     return found
 
 
