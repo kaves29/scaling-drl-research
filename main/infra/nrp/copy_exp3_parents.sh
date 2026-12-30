@@ -8,12 +8,13 @@
 # "send" needs a logged-in Globus CLI and starts a transfer: only with the owner's approval.
 # DEST_PATH is the exp3-pilot3-exp2 folder of the staging volume as the NRP collection sees it.
 # EXP2_RESULTS and LIST_DIR are absolute paths.
+# Pilot 4: "list" with HELDOUT=1, and ENVIRONMENTS="myo-key-turn" for other parents.
 set -euo pipefail
-[[ $# -ge 3 ]] || { sed -n '2,11p' "$0" >&2; exit 2; }
+[[ $# -ge 3 ]] || { sed -n '2,12p' "$0" >&2; exit 2; }
 step=$1 exp2=$2 lists=$3
 
 files() {
-    for environment in dog-run humanoid-run; do for seed in 3 4 5; do for size in small large; do
+    for environment in ${ENVIRONMENTS:-dog-run humanoid-run}; do for seed in 3 4 5; do for size in small large; do
         run=${environment}_seed${seed}_reference_${size}
         # What the loader reads: the finished marker, the identity, the state named by
         # LATEST and the last diagnostic. All of the state is hashed into each result.
@@ -21,6 +22,8 @@ files() {
         ls "$run/analysis.json" "$run/official_protocol.json" "$run/state/LATEST" \
             "$run/official/raw_01000000/metrics.json" "$state/online_exp2_manifest.json"
         find "$state" -type f ! -name online_exp2_manifest.json
+        # Pilot 4 stages b and c also read the held-out trajectory.
+        if [[ ${HELDOUT:-} ]]; then ls "$run/official/raw_01000000/heldout.npz"; fi
     done; done; done
 }
 

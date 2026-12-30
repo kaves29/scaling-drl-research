@@ -29,7 +29,11 @@ Run order: one dog-run parent for timing; screen and a on all 24; check the stag
 b on dog-run and humanoid-run, stop if L does not show the gap; b on the hand tasks; c.
 
 Each parent needs the last state of its Exp2 run and `official/raw_01000000/{heldout.npz,metrics.json}`.
-There is no NRP launcher for this pilot yet.
+On NRP, `infra/nrp/exp3_pilot4.py` prints the Jobs (it applies nothing). The parents must be in
+one folder of the app volume; a pod stops before any work if one of their files is missing.
+All stages run on AMD EPYC Rome, because a parent's stages must share the screen's CPU model.
+Memory (24 Gi, hand tasks 32 Gi) and the 3 h pod limit are unmeasured starting values. One Job
+starts at most one pod more than it asks for; the 35 GPU-hour cap is not enforced across Jobs.
 
 ## Choices the design left open (fixed here, before any result)
 
