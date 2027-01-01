@@ -6,7 +6,7 @@ true state during training. The question is which critic (size and information) 
 The code is separate from the core experiments. It lives in `application/`, `configs/app/`, `scripts/app/` and
 `tests/test_app_*.py`. It uses the core networks and the core SAC update without changing them.
 
-**Status: built and tested on CPU only. No GPU job has run. Every cluster submission needs the owner's approval.**
+**Every cluster submission needs the owner's approval.**
 
 ## What gets trained
 
@@ -36,6 +36,21 @@ every finished run. Each job needs the owner's approval.
 ```bash
 python scripts/app/nrp/render.py input_check --sha SHA --pvc NAME --products MODELS --entity ENTITY
 ```
+
+### Two small jobs
+
+| Kind | Runs | What |
+|---|---|---|
+| `exp1_symmetric` | 50 listed | symmetric D4W1536 only; finished runs are skipped, saved ones resume, nothing else is trained |
+| `map_check` | 6 | trial input `privileged_obs_nomaps`: `privileged_obs` without the two 16 x 16 maps; D2W512, mazes and warehouse, seeds 1-3 |
+
+```bash
+python scripts/app/nrp/render.py exp1_symmetric --sha SHA --pvc NAME --products NVIDIA-GeForce-RTX-4090 --entity ENTITY \
+  --critic-workers D4W1536=1
+python scripts/app/nrp/render.py map_check --sha SHA --pvc NAME --products NVIDIA-A10 --entity ENTITY
+```
+
+The official analysis and Pilot 1 leave `privileged_obs_nomaps` out. Compare it with the `input_check` runs.
 
 ## Set up
 
@@ -218,6 +233,26 @@ the nearest earlier seed whose files exist (`supplementary/validation_seed` says
 seed of every condition finds none, so its V keys are empty (NaN).
 
 ## Speed: what was done, and what needs a decision
+
+Measured on NRP: GPU hours per finished run on current code (run time divided by the runs that shared the GPU,
+counted from overlapping W&B times):
+
+| GPU | D2W512 | D4W1024 | D4W1536 |
+|---|---|---|---|
+| RTX 4090 | 0.6 (3 processes, older code) | not run on current code | 5.1 (1 process) |
+| A10 | 1.3 (7 processes) | 5.7 (2 processes) | 11.9 (1 process) |
+| L4 | 1.8 (3 processes, older code) | 8.6 (2 processes) | 16.7 (1 process) |
+
+- The GPU is the limit: 93 to 100% busy in every run sampled, also with one D4W1536 process. A second large process
+  halves the speed of both, so packing large critics saves nothing. D2W512 gains a little.
+- **The 5 and 3 processes of `packing.sh` do not fit 24 GB:** one D4W1536 process holds about 10 GB, one D4W1024 about 5.5 GB.
+  The queue then drops workers, and a run that stops at its first check loses up to 100k transitions. On 24 GB cards
+  give `--critic-workers "D2W512=7 D4W1024=2 D4W1536=1"` to `render.py`.
+- Submit a commit that contains `90ba9fd` (kernel gradient layout): D4W1536 went from 15.6 to 11.9 hours on A10 and
+  from 8.5 to 5.1 on RTX 4090.
+- Evaluations and checks take 3 to 8% of a run.
+- Nearly all failed attempts of Experiment 1 ran out of GPU memory: the teaching check (fixed in `8d55d04`), and too many
+  processes on one pod, which the queue of that time did not reduce (fixed in `02928c1`).
 
 Measured on one CPU core (no GPU was available), before and after:
 

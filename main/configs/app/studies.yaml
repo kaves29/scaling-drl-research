@@ -27,6 +27,19 @@ studies:
     grid: {info: [privileged_obs, oracle_obs]}
     seeds: [1, 2, 3]
     runs: 12
+  exp1_symmetric:              # the part of exp1_obs that is still missing runs; finished runs are skipped
+    config: app/exp1
+    critics: [D4W1536]
+    grid: {info: [symmetric]}
+    seeds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    runs: 50
+  map_check:                   # trial: does privileged_obs teach better without the two 16 x 16 maps?
+    config: app/exp1
+    environments: [e2_maze, e4_warehouse]
+    critics: [D2W512]
+    grid: {info: [privileged_obs_nomaps]}
+    seeds: [1, 2, 3]
+    runs: 6
   pilot1:                      # analysis of finished Experiment 1 runs; no training
     experiment: app_ledger
     config: app/pilot1

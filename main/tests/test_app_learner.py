@@ -110,7 +110,7 @@ def test_features_values():
     assert truth.shape == (50, len(features.TRUTHS)) and np.allclose(truth[:, 3], s["friction"][:, 0])
 
 
-@pytest.mark.parametrize("info", config.INFO_TYPES)
+@pytest.mark.parametrize("info", (*config.INFO_TYPES, *config.TRIAL_INFO_TYPES))
 def test_no_leak(info):
     """Privileged values never reach the deployed actor or the symmetric critic; the critic sees what it should."""
     cfg, features, maps, learner = make(info)
@@ -131,6 +131,7 @@ def test_no_leak(info):
         == {
             "symmetric": observed,
             "privileged_obs": everything - {"rssi", "rssi_mask"},  # the pilot's fault: it once read truth only
+            "privileged_obs_nomaps": everything - {"rssi", "rssi_mask", "radio", "obstacles"},
             "privileged_history_obs": everything,
             "oracle_obs": everything,
         }[info]

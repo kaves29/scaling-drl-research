@@ -14,6 +14,7 @@ OFFICIAL_SEEDS = range(1, 11)
 # The "_obs" critics read the sensors as well as the true state. Runs named without it (before 29 December 2026)
 # read the true state only; the new names keep the two apart.
 INFO_TYPES = ("symmetric", "privileged_obs", "privileged_history_obs", "oracle_obs")
+TRIAL_INFO_TYPES = ("privileged_obs_nomaps",)  # opt-in; the official analysis and Pilot 1 leave them out
 
 
 def compose(config_name="app/base", overrides=(), config_path=None):
@@ -27,8 +28,8 @@ def compose(config_name="app/base", overrides=(), config_path=None):
 
 
 def validate(cfg):
-    if cfg.info not in INFO_TYPES:
-        raise ValueError(f"info must be one of {INFO_TYPES}, got {cfg.info}")
+    if cfg.info not in (*INFO_TYPES, *TRIAL_INFO_TYPES):
+        raise ValueError(f"info must be one of {(*INFO_TYPES, *TRIAL_INFO_TYPES)}, got {cfg.info}")
     if cfg.run_role not in ("official", "dev"):
         raise ValueError(f"run_role must be official or dev, got {cfg.run_role}")
     seeds = list(cfg.seeds)

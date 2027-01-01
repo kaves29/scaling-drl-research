@@ -25,7 +25,7 @@ PLAN = OmegaConf.to_container(OmegaConf.load(config.CONFIG_DIR / "app" / "studie
 
 @pytest.mark.parametrize(
     "study,runs",
-    [("exp1_obs", 450), ("oracle_obs", 150), ("pilot2_obs", 120), ("input_check", 12), ("pilot3", 180), ("reward_sweep", 36), ("length_check", 20)],
+    [("exp1_obs", 450), ("oracle_obs", 150), ("pilot2_obs", 120), ("input_check", 12), ("exp1_symmetric", 50), ("map_check", 6), ("pilot3", 180), ("reward_sweep", 36), ("length_check", 20)],
 )
 @pytest.mark.parametrize("k", [1, 4])
 def test_counts_and_uniqueness(study, runs, k):
@@ -40,7 +40,7 @@ def test_counts_and_uniqueness(study, runs, k):
 def test_every_condition_composes_to_its_own_run():
     names, projects = set(), set()
     for study in PLAN["studies"]:
-        if study == "input_check":  # a first part of exp1_obs and oracle_obs on purpose
+        if study in ("input_check", "exp1_symmetric"):  # parts of exp1_obs and oracle_obs on purpose
             continue
         for job in manifest.study_jobs(PLAN, study, {c: 10 for c in PLAN["seeds_per_process"]})[::7]:
             cfg = config.compose(job["config"], job["overrides"])
@@ -255,3 +255,11 @@ def test_input_check_runs_are_part_of_the_full_studies():
         for p in manifest.run_dirs(job)
     }
     assert len(check) == 12 and check <= full
+
+
+def test_exp1_symmetric_is_only_the_symmetric_part_of_exp1():
+    dirs = lambda study, keep: {
+        p for job in manifest.study_jobs(PLAN, study, {"D4W1536": 1}) if keep(job) for p in manifest.run_dirs(job)
+    }
+    wanted = lambda job: job["critic"] == "D4W1536" and "info=symmetric" in job["overrides"]
+    assert dirs("exp1_symmetric", lambda job: True) == dirs("exp1_obs", wanted)

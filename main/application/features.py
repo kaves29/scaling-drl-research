@@ -8,6 +8,7 @@ One observation vector holds everything; each network reads a set of its columns
 Every critic with the true state also reads the sensors: the privileged one without the RSSI history, the
 privileged + history one and the oracle (actor and critic) with everything. A critic that reads the true state
 only must work out the goal direction and the walls from coordinates and maps, and taught far worse in the pilot.
+privileged_obs_nomaps is a trial condition: privileged_obs without the two map crops (radio, obstacles).
 """
 
 from typing import NamedTuple
@@ -90,6 +91,7 @@ class Features:
         return {
             "symmetric": (observed, observed),
             "privileged_obs": (observed, (*range(history), *range(truth, self.dim))),
+            "privileged_obs_nomaps": (observed, (*range(history), *range(truth, self.channels["radio"][0]))),
             "privileged_history_obs": (observed, everything),
             "oracle_obs": (everything, everything),
         }[info]
