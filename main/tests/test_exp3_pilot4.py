@@ -14,6 +14,7 @@ import pytest
 
 from experiments.exp12 import exp3_pilot3_load as load
 from experiments.exp12 import exp3_pilot3_tests as pilot3
+from experiments.exp12 import exp3_pilot4_explore as explore
 from experiments.exp12 import exp3_pilot4_gates as gates
 from experiments.exp12 import exp3_pilot4_refit as refit
 from experiments.exp12 import exp3_pilot4_run as run
@@ -247,6 +248,56 @@ def test_shape_and_repair_rules():
     assert gates.gate_c(refit_rows(returns, generic))["decision"] == "KILL"
 
 
+def write_results(root, returns, skip=()):
+    """Result files of one stage a parent per name, with random = 10 and parent = 110."""
+    for row in made_up({}):
+        name = explore.folder(row)
+        if row["environment"] not in explore.GROUPS["locomotion"] or name in skip:
+            continue
+        common = {
+            "identity": {k: row[k] for k in ("environment", "seed", "reference_regime")},
+            "provenance": {},
+            "source": {},
+            "budget": {},
+            "runtime": {"device": "gpu", "cpu": "cpu", "jax": "0"},
+        }
+        results = {
+            "screen": {"returns": {"parent_noisy": [110.0], "random": [10.0]}},
+            "a": {
+                "returns": {str(k): {"noisy": [v, v + 2]} for k, v in returns.items()},
+                "critics": {},
+                "planted_share": {},
+            },
+            "b": {
+                "returns": {f"arm{k}_noisy": [v, v + 1] for k, v in returns.items()}
+            },
+        }
+        (root / name).mkdir(parents=True)
+        for stage, result in results.items():
+            (root / name / f"{stage}.json").write_text(
+                json.dumps({**common, "result": result})
+            )
+
+
+def test_exploratory_readout_reads_a_subset_and_never_decides(tmp_path):
+    write_results(
+        tmp_path, additive(5, 20, 15), skip=["dog-run_seed3_reference_small"]
+    )
+    report = explore.explore(tmp_path, "a", tmp_path)
+    assert report["label"].startswith("EXPLORATORY") and "decision" not in report
+    assert report["dropped_units"] == ["dog-run_seed3"]
+    assert set(report["groups"]) == {"dog-run", "humanoid-run", "locomotion", "all"}
+    group = report["groups"]["locomotion"]
+    assert group["units"] == 5 and group["mean_gap"] == pytest.approx(0.4)
+    assert group["mean_score"]["1"] == pytest.approx((101 - 10) / 100)
+    shares = [group["share_of_gap"][k]["share"] for k in gates.SHAPLEY]
+    assert shares == pytest.approx([5 / 40, 20 / 40, 15 / 40])
+    check = report["pilot3_check"]["dog-run_seed4_reference_small"]["arm0"]
+    assert check["identical_episodes"] == 0.5
+    assert check["drift_in_standard_errors"] == pytest.approx(1)
+    json.dumps(report, allow_nan=False)
+
+
 def test_all_stages_run_and_the_gate_reader_reads_them(saved, tmp_path, monkeypatch):
     root, runner = saved
     shapes = dict.fromkeys(refit.STAGE_B) | dict.fromkeys(refit.STAGE_C)
@@ -279,6 +330,8 @@ def test_all_stages_run_and_the_gate_reader_reads_them(saved, tmp_path, monkeypa
     for stage in ("a", "b", "c"):
         (row,) = gates.read_rows(results, stage)
         assert row["environment"] == "humanoid-run"
+        screen = gates._load(results / copy.name, "screen")["result"]["returns"]
+        assert explore.scores(row, screen)["0"] == pytest.approx(1)
     assert row["returns"].keys() >= {"0", "S", "L", "L_gate", "L_add", "S_gate"}
     assert (results / copy.name / "critics_c.msgpack").is_file()
 
@@ -321,3 +374,9 @@ def test_pool_releases_stage_c_only_after_b_and_a_surviving_stage_a(
     assert not pool.released(name, "c")
     decide("MIXED")
     assert pool.released(name, "c")
+    decide("UNUSABLE")
+    assert not pool.released(name, "c")
+    monkeypatch.setenv("EXP3_C_ON_UNUSABLE_A", "1")
+    assert pool.released(name, "c")
+    decide("KILL")
+    assert not pool.released(name, "c")

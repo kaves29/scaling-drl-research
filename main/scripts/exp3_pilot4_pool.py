@@ -1,7 +1,8 @@
 """One shared pool of Exp3 Pilot 4 tasks, on the Pilot 3 claim scheme.
 
 A task is one stage (screen, a, b, c) of one parent. Stage c of a parent is released only
-after its stage b and after the stage A decision (exp3_pilot4_gates --stage a) is not KILL.
+after its stage b and after a stage A decision (exp3_pilot4_gates --stage a) of PASS or MIXED.
+EXP3_C_ON_UNUSABLE_A=1 (the owner's choice) also lets it follow UNUSABLE; nothing overrides KILL.
 The other decisions are read by hand: give --tests and --parents to follow the run order.
 """
 
@@ -28,10 +29,13 @@ class Pool4(Pool):
         if test != "c":
             return True
         decision = self.output / "decision_stage_a.json"
+        allowed = {"PASS", "MIXED"}
+        if os.environ.get("EXP3_C_ON_UNUSABLE_A") == "1":
+            allowed.add("UNUSABLE")
         return bool(
             self.result(parent, "b")
             and decision.is_file()
-            and json.loads(decision.read_text())["decision"] != "KILL"
+            and json.loads(decision.read_text())["decision"] in allowed
         )
 
     def report(self):

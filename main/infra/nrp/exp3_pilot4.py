@@ -4,7 +4,9 @@
         --sha FULL_COMMIT --namespace NS > job.yaml
     python infra/nrp/exp3_pilot4.py --gate a|b|c --sha FULL_COMMIT --namespace NS > gate.yaml
 
-Every Job shares one results folder per commit and one task pool (scripts/exp3_pilot4_pool.py).
+Every Job shares one results folder per commit and one task pool (scripts/exp3_pilot4_pool.py):
+GPU Jobs must keep the --sha of the results they continue. A gate Job only reads, so it may run newer
+code on them: --sha NEW --results-sha OLD. --explore prints the exploratory readout instead of the gate.
 """
 
 import argparse
@@ -55,6 +57,14 @@ else
   mv "$$env.$$POD_NAME" "$$env"
 fi"""
 
+# Older commits' pools release stage c on UNUSABLE, so the Job itself checks first.
+STAGE_C = """
+decision=$$(/opt/env/bin/python -c 'import json, sys; print(json.load(open(sys.argv[1]))["decision"])' "$$results/parents/decision_stage_a.json" || echo none)
+case " $ALLOWED " in
+  *" $$decision "*) ;;
+  *) echo "stage c needs a stage A decision of: $ALLOWED; found: $$decision" >&2; exit 2;;
+esac"""
+
 RUN = """\
 set -euo pipefail
 $CHECK
@@ -68,7 +78,7 @@ $SETUP
 { date -u; echo "node $$NODE_NAME, tests $TESTS, commit $SHA, image $IMAGE"
   nvidia-smi --query-gpu=name,driver_version,memory.total,uuid --format=csv
   lscpu; free -g; /opt/env/bin/pip freeze; } > "$$results/logs/node_$$POD_NAME.txt"
-/opt/env/bin/python -c 'import jax; assert jax.default_backend() == "gpu"'
+/opt/env/bin/python -c 'import jax; assert jax.default_backend() == "gpu"'$STAGE_C
 export EXP3_POOL=scripts/exp3_pilot4_pool.py
 # --cores: the pool would otherwise count every core of the node.
 exec bash /opt/repo/main/infra/delta/exp3_pilot3.sbatch /opt/repo /opt/env/bin/python \\
@@ -78,8 +88,8 @@ GATE = """\
 set -euo pipefail
 $SETUP
 cd /opt/repo/main
-exec /opt/env/bin/python -B -m experiments.exp12.exp3_pilot4_gates \\
-  --results $ROOT/results-$SHORT/parents --stage $STAGE$PILOT3"""
+exec /opt/env/bin/python -B -m experiments.exp12.exp3_pilot4_$READER \\
+  --results $ROOT/results-$RESULTS/parents --stage $STAGE$PILOT3"""
 
 JOB = """\
 apiVersion: batch/v1
@@ -140,11 +150,21 @@ def render(
     suffix="",
     exp2=EXP2,
     pilot3_results=None,
+    results_sha=None,
+    explore=False,
+    c_on_unusable_a=False,
 ):
     if not re.fullmatch("[0-9a-f]{40}", sha):
         raise SystemExit("--sha needs the full commit")
     if bool(gate) == bool(tests):
         raise SystemExit("give --tests or --gate")
+    if results_sha and not re.fullmatch("[0-9a-f]{40}", results_sha):
+        raise SystemExit("--results-sha needs the full commit")
+    if (results_sha or explore) and not gate:
+        raise SystemExit("--results-sha and --explore only go with --gate")
+    if gate == "a" and not pilot3_results:
+        # Without it the frozen check of arms 1-4 would pass unread.
+        raise SystemExit("--gate a needs --pilot3-results")
     parents = tuple(parents) or ALL_PARENTS
     if unknown := set(parents) - set(ALL_PARENTS):
         raise SystemExit(f"unknown parents: {sorted(unknown)}")
@@ -153,7 +173,7 @@ def render(
     memory = memory or (16 if gate else 32 if hand else 24)
     hours = hours or (1 if gate else 3)
     name = "-".join(
-        ["exp3-pilot4", "gate-" + gate if gate else "-".join(tests), suffix]
+        ["exp3-pilot4", ("explore-" if explore else "gate-") + gate if gate else "-".join(tests), suffix]
     ).rstrip("-")
     rules = [
         ("kubernetes.io/arch", "In", ["amd64"]),
@@ -177,6 +197,14 @@ def render(
     names |= dict(TESTS=" ".join(tests), PARENT_LIST=" ".join(parents))
     names["SLOTS"] = " --slots " + " ".join(slots) if slots else ""
     names["PILOT3"] = f" --pilot3-results {pilot3_results}" if pilot3_results else ""
+    names["RESULTS"] = (results_sha or sha)[:8]
+    names["READER"] = "explore" if explore else "gates"
+    names["ALLOWED"] = "PASS MIXED" + " UNUSABLE" * c_on_unusable_a
+    names["STAGE_C"] = ""
+    if "c" in tests:
+        names["STAGE_C"] = string.Template(STAGE_C).substitute(names)
+        if c_on_unusable_a:
+            names["STAGE_C"] += "\nexport EXP3_C_ON_UNUSABLE_A=1"
     heldout = " official/raw_01000000/heldout.npz" if {"b", "c"} & set(tests) else ""
     names["HELDOUT"] = f" \\\n     {heldout}" if heldout else ""
     names["CHECK"] = string.Template(CHECK).substitute(names)
@@ -212,4 +240,9 @@ if __name__ == "__main__":
     parser.add_argument("--suffix", default="", help="end of the Job name: trial")
     parser.add_argument("--exp2", default=EXP2, help="parents folder, inside the volume")
     parser.add_argument("--pilot3-results", help="Pilot 3 parents folder, for --gate a")
+    parser.add_argument("--results-sha", help="--gate: commit of the results, if not --sha")
+    parser.add_argument("--explore", action="store_true", help="--gate: exploratory readout, decides nothing")
+    parser.add_argument(
+        "--c-on-unusable-a", action="store_true", help="owner's choice: run stage c although stage A is UNUSABLE"
+    )
     print(render(**vars(parser.parse_args())), end="")

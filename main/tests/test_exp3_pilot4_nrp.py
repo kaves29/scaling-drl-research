@@ -83,3 +83,38 @@ def test_bad_requests_are_refused():
         job()
     with pytest.raises(SystemExit):
         job(tests=["a"], parents=["dog-run_seed1_reference_large"])
+    with pytest.raises(SystemExit, match="pilot3"):
+        job(gate="a")
+    with pytest.raises(SystemExit, match="only go with --gate"):
+        job(tests=["b"], results_sha=SHA)
+
+
+def test_readers_can_use_newer_code_on_older_results():
+    old = "f" * 40
+    _, script, _ = parts(job(gate="b", results_sha=old))
+    assert f"checkout -q --detach {SHA}" in script
+    assert "exp3_pilot4_gates" in script and "results-ffffffff/parents" in script
+    made = job(gate="b", results_sha=old, explore=True)
+    assert made["metadata"]["name"] == "exp3-pilot4-explore-b"
+    assert "exp3_pilot4_explore" in parts(made)[1]
+
+
+@pytest.mark.parametrize("decision", ["PASS", "MIXED", "UNUSABLE", "KILL", None])
+@pytest.mark.parametrize("opt_in", [False, True])
+def test_stage_c_job_checks_the_stage_a_decision(tmp_path, decision, opt_in):
+    _, script, _ = parts(job(tests=["c"], parents=[DOG], c_on_unusable_a=opt_in))
+    subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+    check = script[script.index("decision=$(") : script.index("export EXP3_POOL")]
+    check = check.replace("/opt/env/bin/python", sys.executable)
+    if decision:
+        (tmp_path / "parents").mkdir()
+        (tmp_path / "parents/decision_stage_a.json").write_text(
+            f'{{"decision": "{decision}"}}'
+        )
+    command = f"results={tmp_path}\n{check}\necho go ${{EXP3_C_ON_UNUSABLE_A:-}}"
+    ran = subprocess.run(["bash", "-euc", command], capture_output=True, text=True)
+    allowed = {"PASS", "MIXED"} | ({"UNUSABLE"} if opt_in else set())
+    assert (ran.returncode == 0) == (decision in allowed)
+    assert ran.stdout.split() == ["go"] * (decision in allowed) + ["1"] * (
+        opt_in and decision in allowed
+    )
