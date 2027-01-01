@@ -304,3 +304,9 @@ The reward costs, the sensor noise and these start values were not fixed by the 
 | FLAIROx/JaxMARL `3f4f3d3` | Apache-2.0 | ideas for layout generators; no code copied |
 | PureJaxRL, Flashbax | Apache-2.0 | the pattern of a compiled loop with replay on the GPU; no code copied |
 | this repository, `origin/exp2-official` | - | formulas of held-out TD error and Monte Carlo value error |
+
+## Video of a trained policy
+
+`python scripts/app/nrp/render.py video --run RUN_FOLDER --sha SHA --pvc PVC --entity ENTITY --products NVIDIA-L4`
+writes a 20 s MP4 to `/data/app-study/videos`: the arena, a follow camera, the actor's drive command and the
+critic's score. The episodes are held-out ones in their fixed order, none picked by result.

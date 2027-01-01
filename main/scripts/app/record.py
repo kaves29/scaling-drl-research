@@ -1,11 +1,12 @@
 """Videos of the rover in the simulator: the training scene and physics, filmed with Newton's camera sensor.
 
     python scripts/app/record.py --out /abs/dir [--env e1_open ...] [--frames 100]
-    python scripts/app/record.py --out /abs/dir --run /abs/run_dir --assets /abs/assets [--episodes 5]
+    python scripts/app/record.py --out /abs/dir --run /abs/run_dir --assets /abs/assets [--episodes 20 --seconds 20]
 
 One video per environment: the whole arena on the left, a camera following the rover on the right. Without --run the
 rover takes random actions, as in the training warm-up, on layouts generated here with a distance-only signal.
 With --run it films the run's newest saved policy (deterministic) on held-out layouts of the run's own assets.
+With --run a panel below shows the actor's drive command and the critic's score of it, step by step.
 The green dot is the goal, the red dot the base station. Runs on a GPU if there is one, else on the CPU.
 """
 
@@ -31,6 +32,7 @@ from application.state import COL  # noqa: E402
 
 ENVS = ["e1_open", "e2_maze", "e3_rooms", "e4_warehouse", "e5_collapse"]
 WIDTH, HEIGHT = 640, 480  # of each of the two views
+PANEL = 170  # height of the actor/critic panel of a --run video
 
 
 def project(eye, target, point):
@@ -42,6 +44,41 @@ def project(eye, target, point):
     d = np.subtract(point, eye)
     scale = HEIGHT / 2 / np.tan(np.radians(25.0)) / (d @ forward)
     return WIDTH / 2 + (d @ right) * scale, HEIGHT / 2 - (d @ up) * scale
+
+
+def panel(frame, action, scores, caption):
+    """The frame with a strip below: the actor's command and the critic's score over this episode."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    full = Image.new("RGB", (frame.width, frame.height + PANEL), "white")
+    full.paste(frame, (0, 0))
+    draw = ImageDraw.Draw(full)
+    big, small = ImageFont.load_default(size=20), ImageFont.load_default(size=15)
+    top = frame.height + 8
+    draw.text((14, top), "ACTOR: drives the rover", fill=(0, 0, 0), font=big)
+    # The action is in [-1, 1]^2: forward speed from 0 to full, then turning.
+    for row, (label, value, start) in enumerate((("speed", (action[0] + 1) / 2, 0.0), ("turn", -action[1], 0.5))):
+        y = top + 40 + 34 * row
+        draw.text((14, y), label, fill=(0, 0, 0), font=small)
+        draw.rectangle((90, y, 390, y + 18), outline=(150, 150, 150))
+        zero = 90 + 300 * start
+        end = zero + 300 * float(value) * (1 if start == 0 else 0.5)
+        draw.rectangle((min(zero, end), y + 2, max(zero, end), y + 16), fill=(230, 140, 0))
+    draw.text((90, top + 106), "turn bar: points the way the rover turns", fill=(90, 90, 90), font=small)
+    left, right, upper, lower = WIDTH + 14, frame.width - 14, top + 30, top + 130
+    draw.text((left, top), f"CRITIC: expected future reward = {scores[-1]:6.2f}   (used only in training)",
+              fill=(0, 0, 0), font=big)
+    low, high = min(scores), max(scores)
+    span = max(high - low, 1.0)
+    draw.rectangle((left, upper, right, lower), outline=(150, 150, 150))
+    step = (right - left) / max(len(scores) - 1, 40)
+    points = [(left + step * i, lower - (v - low) / span * (lower - upper)) for i, v in enumerate(scores)]
+    if len(points) > 1:
+        draw.line(points, fill=(30, 90, 200), width=3)
+    draw.text((left + 4, upper + 2), f"{low + span:.1f}", fill=(90, 90, 90), font=small)
+    draw.text((left + 4, lower - 18), f"{low:.1f}", fill=(90, 90, 90), font=small)
+    draw.text((14, frame.height + PANEL - 22), caption, fill=(0, 0, 0), font=small)
+    return full
 
 
 def save(frames, stem):
@@ -59,7 +96,7 @@ def save(frames, stem):
 
 
 def load_policy(run, env, assets):
-    """act(episode_step) -> action of the newest saved policy of a run."""
+    """act(episode_step) -> (action, critic score) of the newest saved policy of a run."""
     import json
 
     import jax
@@ -88,13 +125,15 @@ def load_policy(run, env, assets):
 
     def act(t):
         action, _ = learner.act(state, to_jax(env.state)[None], jnp.int32(0), jnp.int32(t), 0.0, key)
-        return to_torch(action)[0]
+        q = one.critic(observations=learner.normalized(one, to_jax(env.state)), actions=action[0])
+        q = q[0] if isinstance(q, tuple) else q  # (values, info)
+        return to_torch(action)[0], float(jnp.min(q))  # the smaller of the twin critics, as the actor update uses
 
     print(f"[record] policy {saved[-1].name} of {run.name}", flush=True)
     return cfg, act
 
 
-def record(name, out, frames_wanted, assets_root, run=None, episodes=0):
+def record(name, out, frames_wanted, assets_root, run=None, episodes=0, seconds=0, caption=""):
     import torch
     import warp as wp
     from PIL import Image, ImageDraw
@@ -135,7 +174,8 @@ def record(name, out, frames_wanted, assets_root, run=None, episodes=0):
 
             cfg, act = load_policy(run, env, assets)
             queue = eval_episodes(cfg, assets, "heldout", episodes)
-            frames_wanted = episodes * int(cfg.task.max_steps)
+            frames_wanted = round(seconds * 10) if seconds else episodes * int(cfg.task.max_steps)
+            scores = []
         else:
             queue = np.array([[0, 0, 0, 0, 0.0, 0.5]], np.float32)
         queue = torch.as_tensor(queue, dtype=torch.float32, device=env.device)
@@ -158,7 +198,8 @@ def record(name, out, frames_wanted, assets_root, run=None, episodes=0):
             layout, goal, _, base = (int(x) for x in queue[number % len(queue), :4])
             origin = env.origins[layout].cpu().numpy()
             if run:
-                action = act(t)
+                action, score = act(t)
+                scores.append(score)
             else:
                 action = torch.as_tensor(rng.uniform(-1, 1, (1, 2)), dtype=torch.float32, device=env.device)
             # The body poses that the camera reads are current only after a physics step.
@@ -190,11 +231,13 @@ def record(name, out, frames_wanted, assets_root, run=None, episodes=0):
             draw.text((WIDTH + 14, 8), f"episode {number + 1}   t = {seconds:5.1f} s", fill=(0, 0, 0))
             draw.text((WIDTH + 14, 22), status, fill=(0, 0, 0))
             draw.text((WIDTH + 14, 36), result, fill=(0, 0, 0))
-            frames.append(frame)
+            frames.append(panel(frame, action[0].tolist(), scores, caption) if run else frame)
             if bool(ended[0] | timed_out[0]):
                 result = "last episode: " + ("GOAL REACHED" if line[COL["success"]] else "CRASHED" if line[COL["collision"]] else "TIME OUT")
                 print(f"[record] episode {number + 1}: {result[14:]}", flush=True)
                 number += 1
+                if run:
+                    scores = []
                 if run and number >= episodes:
                     break
         print(f"[record] wrote {save(frames[1:], out / (f"{name}_{run.name}" if run else name))}", flush=True)
@@ -208,12 +251,14 @@ def main():
     parser.add_argument("--run", type=Path, help="a run directory with snapshots; its environment is used")
     parser.add_argument("--assets", type=Path, help="the assets root the run was trained on (with --run)")
     parser.add_argument("--episodes", type=int, default=5, help="held-out episodes to film (with --run)")
+    parser.add_argument("--seconds", type=float, default=0, help="stop the video after this long (with --run)")
+    parser.add_argument("--caption", default="", help="line under the panel, for example the held-out success rate")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     if args.run:
         if not args.assets:
             parser.error("--run needs --assets")
-        record(None, args.out, 0, args.assets.resolve(), args.run.resolve(), args.episodes)
+        record(None, args.out, 0, args.assets.resolve(), args.run.resolve(), args.episodes, args.seconds, args.caption)
         return
     if len(args.env) > 1:  # the simulator starts once per process
         for name in args.env:

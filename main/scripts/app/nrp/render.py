@@ -1,6 +1,6 @@
 """job.yaml with its variables filled and, for GPU pods, the allowed GPU models.
 
-    python render.py assets|bench|input_check|map_check|exp1_symmetric|exp1|pilot2|pilots13 --sha SHA --pvc NAME [--products NVIDIA-L40,...]
+    python render.py assets|bench|video|input_check|map_check|exp1_symmetric|exp1|pilot2|pilots13 --sha SHA --pvc NAME [--products NVIDIA-L40,...]
 """
 
 import argparse
@@ -10,6 +10,7 @@ from pathlib import Path
 KINDS = {  # name: (script, pods, gpus, cpu, memory, studies)
     "assets": ("assets.sh", 1, 0, 8, "32Gi", ""),
     "bench": ("bench.sh", 1, 1, 16, "64Gi", ""),
+    "video": ("video.sh", 1, 1, 8, "24Gi", ""),  # --run: the run folder to film
     "input_check": ("run.sh", 2, 1, 16, "64Gi", "input_check"),
     "map_check": ("run.sh", 1, 1, 16, "32Gi", "map_check"),
     "exp1_symmetric": ("run.sh", 4, 1, 16, "28Gi", "exp1_symmetric"),
@@ -19,8 +20,12 @@ KINDS = {  # name: (script, pods, gpus, cpu, memory, studies)
 }
 
 
-def render(kind, sha, pvc, products, namespace, entity, pods=None, critic_workers=""):
+def render(kind, sha, pvc, products, namespace, entity, pods=None, critic_workers="", run=""):
     script, all_pods, gpus, cpu, mem, studies = KINDS[kind]
+    if kind == "video":
+        if not run:
+            raise SystemExit("video needs --run")
+        studies = run  # job.yaml hands it to video.sh as STUDIES
     if gpus and not products:
         raise SystemExit("GPU pods need --products")
     text = string.Template((Path(__file__).parent / "job.yaml").read_text()).substitute(
@@ -44,6 +49,7 @@ if __name__ == "__main__":
     p.add_argument("--entity", required=True, help="W&B entity")
     p.add_argument("--pods", type=int, help="instead of the number in KINDS")
     p.add_argument("--critic-workers", default="", help='processes per GPU, e.g. "D2W512=7 D4W1536=1"; default: packing.sh')
+    p.add_argument("--run", default="", help="video: run folder name under results/echocritic_app_official_exp1")
     a = p.parse_args()
     print(render(a.kind, a.sha, a.pvc, [x for x in a.products.split(",") if x], a.namespace, a.entity,
-                 a.pods, a.critic_workers), end="")
+                 a.pods, a.critic_workers, a.run), end="")
