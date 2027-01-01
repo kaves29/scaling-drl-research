@@ -49,6 +49,21 @@ All stages run on AMD EPYC Rome, because a parent's stages must share the screen
 Memory (24 Gi, hand tasks 32 Gi) and the 3 h pod limit are unmeasured starting values. One Job
 starts at most one pod more than it asks for; the 35 GPU-hour cap is not enforced across Jobs.
 
+## Twin-critic trace (exploratory, added after stage B)
+
+`exp3_pilot4_trace.py` reuses one parent's saved stage B critics (no refit). It trains the S, S2, L
+and L2 actor copies again, and at 0, 100, 200, 500 and 1000 updates records each copy's real return and
+the Q gain of its actions over the parent's, as judged by all four critics. One GPU task per parent, on
+the same processor model as the screen. It decides nothing and writes outside the results folder:
+
+```bash
+python -m experiments.exp12.exp3_pilot4_trace --run-dir EXP2_RUN --exp2-commit 954b51e4cd58634e3f1b68535f73760e0818501c \
+    --results PILOT4_RESULTS/parents --out NEW_FOLDER
+```
+
+Planned parents: `myo-key-turn_seed3_reference_large` and `humanoid-run_seed4_reference_large` (control).
+`drift_from_stage_b` near 0 shows the copies match stage B's.
+
 ## Choices the design left open (fixed here, before any result)
 
 - "Arms 1-4 reproduce Pilot 3": mean return within 5%, only on the same processor model.

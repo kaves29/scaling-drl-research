@@ -19,6 +19,7 @@ from experiments.exp12 import exp3_pilot4_gates as gates
 from experiments.exp12 import exp3_pilot4_refit as refit
 from experiments.exp12 import exp3_pilot4_run as run
 from experiments.exp12 import exp3_pilot4_swap as swap
+from experiments.exp12 import exp3_pilot4_trace as trace
 from experiments.exp12.online_exp2_pilot import _hash, frozen_normalizer
 from scale_rl.agents.sac.sac_network import SACCritic
 from tests.test_exp3_pilot3 import STEPS, TINY, write_parent
@@ -334,6 +335,26 @@ def test_all_stages_run_and_the_gate_reader_reads_them(saved, tmp_path, monkeypa
         assert explore.scores(row, screen)["0"] == pytest.approx(1)
     assert row["returns"].keys() >= {"0", "S", "L", "L_gate", "L_add", "S_gate"}
     assert (results / copy.name / "critics_c.msgpack").is_file()
+
+    # The trace reuses the saved critics and ends on stage B's own actors.
+    monkeypatch.setattr(trace, "STAGE_B", run.STAGE_B)
+    monkeypatch.setattr(trace, "code_commit", lambda: "pin")
+    arguments = [
+        f"--run-dir={copy}",
+        f"--exp2-commit={runner.source_commit}",
+        f"--results={results}",
+        f"--out={tmp_path / 'trace'}",
+        "--workers=1",
+    ]
+    with patch.object(load, "ARCHITECTURES", TINY):
+        trace.main(arguments, budget=BUDGET, stops=(0, 2), states=16)
+    record = json.loads((tmp_path / "trace" / f"trace_{copy.name}.json").read_text())
+    stops = record["result"]["stops"]
+    for name in trace.NAMES:
+        assert set(stops["0"][name]["q_gain"].values()) == {0.0}
+        assert stops["0"][name]["return"] == record["result"]["parent_return"]
+        assert record["result"]["drift_from_stage_b"][name] == pytest.approx(0, abs=1e-6)
+    assert any(stops["2"]["S"]["q_gain"].values())
 
 
 def test_pool_releases_stage_c_only_after_b_and_a_surviving_stage_a(
