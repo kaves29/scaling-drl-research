@@ -10,7 +10,7 @@ import render  # noqa: E402
 
 def test_render():
     for kind, (script, pods, gpus, *_) in render.KINDS.items():
-        job = yaml.safe_load(render.render(kind, "abc", "pvc", ["NVIDIA-L40"] if gpus else [], "ns", "me"))
+        job = yaml.safe_load(render.render(kind, "abc", "pvc", ["NVIDIA-L40"] if gpus else [], "ns", "me", run="some_run"))
         assert job["spec"]["parallelism"] == pods
         assert job["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["nvidia.com/gpu"] == gpus
         assert (Path(render.__file__).parent / script).exists()
